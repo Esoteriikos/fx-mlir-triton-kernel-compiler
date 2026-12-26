@@ -421,6 +421,13 @@ def _h_slice(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand
     return _cut(self, node, src, axis, start if shape[axis] else 0, step, shape[axis])
 
 
+def _h_split(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> list[Value]:
+    src, sizes = self.tensor(node.args[0]), node.args[1]
+    axis = (node.args[2] if len(node.args) > 2 else 0) % len(src.shape)
+    starts = [sum(sizes[:i]) for i in range(len(sizes))]
+    return [_cut(self, node, src, axis, a, 1, n) for a, n in zip(starts, sizes, strict=True)]
+
+
 def _h_select(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     src, axis, index = self.tensor(node.args[0]), node.args[1], node.args[2]
     axis %= len(src.shape)
@@ -627,6 +634,7 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.permute": _h_permute,
     "aten.slice": _h_slice,
     "aten.select": _h_select,
+    "aten.split_with_sizes": _h_split,
     "aten.transpose": _h_transpose,
     "aten.t": _h_t,
     "aten.expand": _h_expand,

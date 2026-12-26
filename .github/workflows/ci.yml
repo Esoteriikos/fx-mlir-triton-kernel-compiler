@@ -39,7 +39,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run --no-sync pytest -q --durations=10 ${{ matrix.tests }}
       - name: Results that follow from the graphs alone are current
-        if: matrix.name == 'pipeline'
+        if: ${{ !cancelled() && matrix.name == 'pipeline' }}
         run: |
           uv run --no-sync python scripts/fusion_plan.py
           uv run --no-sync python scripts/op_coverage.py
