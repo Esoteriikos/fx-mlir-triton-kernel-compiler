@@ -92,11 +92,15 @@ Each rule is a named function with a test. Rules at level 1:
 3. **Broadcast inputs**: an input with fewer dims or size-1 dims is read with
    stride 0 inside the region; it is not a reason to split.
 
+Before the rules run, a simplify pass removes ops the exporter adds that no
+kernel should compute: multiplication by one, expands that elementwise
+broadcasting already covers, scalar fills, and chains of views.
+
 Not at level 1, planned for level 3: reduction followed by elementwise on the
 same row (softmax, layer norm in one kernel), recompute of a cheap producer
-into two regions, and matmul epilogues. With the level 1 rules softmax is three
-kernels and layer norm is four; inductor does better, and the level 2 table
-shows by how much. That gap is the level 3 work.
+into two regions, and matmul epilogues. With the level 1 rules softmax is four
+kernels: the exponential is read by both the row sum and the division, so no
+single region holds all its consumers. That gap is the level 3 work.
 
 ### Verifier
 
@@ -167,9 +171,9 @@ and launch no kernel where possible. Compiled kernels are cached per graph.
   normaliser handles one spelling of each op instead of `torch.add`,
   `Tensor.add`, `operator.add` and `nn.Module` variants.
 - 2026-12-25: decompositions are PyTorch's default export table extended with
-  `native_layer_norm`, `_softmax`, `gelu`, `silu`, `var_mean` and `var`, so
-  those arrive as primitive elementwise and reduction ops. `prims.var` is
-  expanded by the normaliser itself.
+  `native_layer_norm`, `_softmax`, `gelu`, `silu` and similar composites, so
+  those arrive as primitive elementwise and reduction ops. Variance is expanded
+  by the normaliser itself, which computes the mean once and shares it.
 - 2026-12-25: text MLIR validated by `mlir-opt`; see "MLIR" above.
 - 2026-12-25: no value is computed twice at level 1. Recompute is a level 3
   rule with its own measurement.
