@@ -4,66 +4,66 @@
   "torch": "2.16.0",
   "totals": {
     "one_kernel_per_op": {
-      "launches": 279,
-      "bytes_moved": 1556760
+      "launches": 273,
+      "bytes_moved": 1538328
     },
     "fused": {
-      "launches": 77,
-      "bytes_moved": 657564
+      "launches": 71,
+      "bytes_moved": 639132
     }
   },
   "rules": {
     "none": {
-      "launches": 279,
-      "bytes_moved": 1556760
+      "launches": 273,
+      "bytes_moved": 1538328
     },
     "+ pointwise": {
-      "launches": 191,
-      "bytes_moved": 1043196
+      "launches": 183,
+      "bytes_moved": 1020156
     },
     "+ prologue": {
-      "launches": 181,
-      "bytes_moved": 1019900
+      "launches": 173,
+      "bytes_moved": 996860
     },
     "+ broadcast": {
-      "launches": 167,
-      "bytes_moved": 1020836
+      "launches": 159,
+      "bytes_moved": 997796
     },
     "+ row": {
-      "launches": 104,
-      "bytes_moved": 779228
+      "launches": 95,
+      "bytes_moved": 751004
     },
     "+ epilogue": {
-      "launches": 79,
-      "bytes_moved": 658524
+      "launches": 73,
+      "bytes_moved": 640092
     },
     "+ recompute": {
-      "launches": 77,
-      "bytes_moved": 657564
+      "launches": 71,
+      "bytes_moved": 639132
     },
     "all but pointwise": {
-      "launches": 97,
-      "bytes_moved": 778996
+      "launches": 91,
+      "bytes_moved": 760564
     },
     "all but prologue": {
-      "launches": 81,
-      "bytes_moved": 666924
+      "launches": 75,
+      "bytes_moved": 648492
     },
     "all but broadcast": {
-      "launches": 81,
-      "bytes_moved": 658668
+      "launches": 73,
+      "bytes_moved": 640092
     },
     "all but row": {
-      "launches": 119,
-      "bytes_moved": 776532
+      "launches": 113,
+      "bytes_moved": 757956
     },
     "all but epilogue": {
-      "launches": 102,
-      "bytes_moved": 778268
+      "launches": 93,
+      "bytes_moved": 750044
     },
     "all but recompute": {
-      "launches": 79,
-      "bytes_moved": 658524
+      "launches": 73,
+      "bytes_moved": 640092
     }
   },
   "models": {
@@ -484,37 +484,37 @@
     "self_attention": {
       "one_kernel_per_op": {
         "kernels": 18,
-        "copies": 4,
-        "bytes_read": 49608,
-        "bytes_written": 27300,
-        "launches": 22,
-        "bytes_moved": 76908
+        "copies": 1,
+        "bytes_read": 45000,
+        "bytes_written": 22692,
+        "launches": 19,
+        "bytes_moved": 67692
       },
       "fused": {
         "kernels": 7,
-        "copies": 4,
-        "bytes_read": 36132,
-        "bytes_written": 16128,
-        "launches": 11,
-        "bytes_moved": 52260
+        "copies": 1,
+        "bytes_read": 31524,
+        "bytes_written": 11520,
+        "launches": 8,
+        "bytes_moved": 43044
       }
     },
     "transformer_block": {
       "one_kernel_per_op": {
         "kernels": 49,
-        "copies": 4,
-        "bytes_read": 163880,
-        "bytes_written": 92292,
-        "launches": 53,
-        "bytes_moved": 256172
+        "copies": 1,
+        "bytes_read": 159272,
+        "bytes_written": 87684,
+        "launches": 50,
+        "bytes_moved": 246956
       },
       "fused": {
         "kernels": 13,
-        "copies": 4,
-        "bytes_read": 91556,
-        "bytes_written": 36096,
-        "launches": 17,
-        "bytes_moved": 127652
+        "copies": 1,
+        "bytes_read": 86948,
+        "bytes_written": 31488,
+        "launches": 14,
+        "bytes_moved": 118436
       }
     },
     "rotary_pairs": {

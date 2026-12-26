@@ -380,6 +380,16 @@ def _h_reshape(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Opera
     return self.emit("reshape", "reshape", [src], shape, dtype, node.name, shape=shape)
 
 
+def _h_as_strided(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    """Only the form that is a reshape: dense source, dense result, same elements."""
+    source, result = node.args[0].meta["val"], node.meta["val"]
+    dense = source.is_contiguous() and result.is_contiguous()
+    offset = node.args[3] if len(node.args) > 3 else None
+    if not dense or offset or source.numel() != result.numel():
+        raise UnsupportedOp(f"{node.name}: as_strided that is not a reshape")
+    return _h_reshape(self, node, shape, dtype)
+
+
 def _h_permute(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     src = self.tensor(node.args[0])
     dims = tuple(d % len(src.shape) for d in node.args[1])
@@ -627,6 +637,7 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.view": _h_reshape,
     "aten._unsafe_view": _h_reshape,
     "aten.reshape": _h_reshape,
+    "aten.as_strided": _h_as_strided,
     "aten.unsqueeze": _h_reshape,
     "aten.squeeze": _h_reshape,
     "aten.flatten": _h_reshape,
@@ -657,6 +668,7 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.addmm": _h_addmm,
     # constants
     "aten.full": _h_full,
+    "aten.full_like": _h_full,
     "aten.scalar_tensor": _h_scalar_tensor,
     "aten.zeros": _h_zeros,
     "aten.ones": _h_ones,
