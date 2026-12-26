@@ -22,3 +22,6 @@ Thumbs.db
 
 # Local scratch space
 /.tmp/
+
+# Local working notes
+/PLAN.md
