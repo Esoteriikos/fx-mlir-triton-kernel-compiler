@@ -40,6 +40,7 @@ class Buffer:
         # The whole storage, because kernels index views by their static strides.
         flat = torch.empty(0, dtype=tensor.dtype).set_(tensor.untyped_storage())
         self.data = flat.numpy()
+        self.start = tensor.storage_offset()  # where the device pointer of a view points
         self.writes = np.zeros(self.data.shape, dtype=np.int64)
 
 
@@ -135,7 +136,7 @@ class Kernel:
             buffers = [Buffer(t) for t in tensors]
             with np.errstate(all="ignore"):  # masked-off lanes compute on filler values
                 for State.program in range(grid[0]):
-                    self.fn(*(Pointer(b) for b in buffers))
+                    self.fn(*(Pointer(b, b.start) for b in buffers))
             inputs = self.fn.__code__.co_varnames[: len(tensors)]
             for name, b in zip(inputs, buffers, strict=True):
                 want = 1 if name.startswith("o") else 0

@@ -87,6 +87,7 @@ class Op:
     matmul      "matmul"                 {}
     reshape     "reshape"                {"shape"}
     permute     "permute"                {"dims"}
+    slice       "slice"                  {"starts", "steps", "shape"}, one entry per axis
     constant    "constant"               {"value": list | float}
     """
 
@@ -273,6 +274,12 @@ def infer_shape_dtype(op: Op) -> tuple[Shape, str]:
         if sorted(dims) != list(range(len(tensors[0].shape))):
             raise ValueError(f"permute dims {dims} are not a permutation of {tensors[0].shape}")
         return tuple(tensors[0].shape[d] for d in dims), tensors[0].dtype
+    if op.kind == "slice":
+        starts, steps, target = op.attrs["starts"], op.attrs["steps"], op.attrs["shape"]
+        for d, start, step, n in zip(tensors[0].shape, starts, steps, target, strict=True):
+            if start < 0 or step < 1 or (n and start + (n - 1) * step >= d):
+                raise ValueError(f"slice {start}:{step} of {n} elements leaves an axis of {d}")
+        return target, tensors[0].dtype
     if op.kind == "constant":
         return op.output.shape, op.output.dtype
     raise ValueError(f"unknown op kind {op.kind}")

@@ -28,6 +28,7 @@ from .ir import (
     Shape,
     Value,
     broadcast_shapes,
+    matmul_shape,
     reduction_shape,
 )
 
@@ -76,9 +77,14 @@ def decomposition_table() -> dict:
                 aten.hardswish,
                 aten.hardsigmoid,
                 aten.rms_norm,
+                aten.native_group_norm,
+                aten._native_batch_norm_legit,
+                aten._native_batch_norm_legit_no_training,
             ]
         )
     )
+    # Split into a product over flattened batches, this would copy permuted operands.
+    table.pop(aten.matmul.default, None)
     return table
 
 
@@ -305,6 +311,24 @@ def _h_not(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     return self.elementwise("eq", [x, Scalar(False)], node.name, shape, dtype)
 
 
+def _h_isnan(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    x = self.tensor(node.args[0])
+    return self.elementwise("ne", [x, x], node.name, shape, dtype)
+
+
+def _h_any(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    x = self.tensor(node.args[0])
+    if x.dtype != "bool":
+        raise UnsupportedOp(f"{node.name}: any on {x.dtype}")
+    ints = self.emit("elementwise", "cast", [x], x.shape, "i32", node.name + "_i", dtype="i32")
+    dims = _dims(x, node.args[1] if len(node.args) > 1 else None)
+    keepdim = bool(node.args[2]) if len(node.args) > 2 else False
+    top = self.emit(
+        "reduction", "max", [ints], shape, "i32", node.name + "_max", dims=dims, keepdim=keepdim
+    )
+    return self.emit("elementwise", "cast", [top], shape, "bool", node.name, dtype="bool")
+
+
 def _logical(name: str) -> Callable:
     def h(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
         x, y = self.operand(node.args[0]), self.operand(node.args[1])
@@ -356,6 +380,16 @@ def _h_reshape(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Opera
     return self.emit("reshape", "reshape", [src], shape, dtype, node.name, shape=shape)
 
 
+def _h_as_strided(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    """Only the form that is a reshape: dense source, dense result, same elements."""
+    source, result = node.args[0].meta["val"], node.meta["val"]
+    dense = source.is_contiguous() and result.is_contiguous()
+    offset = node.args[3] if len(node.args) > 3 else None
+    if not dense or offset or source.numel() != result.numel():
+        raise UnsupportedOp(f"{node.name}: as_strided that is not a reshape")
+    return _h_reshape(self, node, shape, dtype)
+
+
 def _h_permute(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     src = self.tensor(node.args[0])
     dims = tuple(d % len(src.shape) for d in node.args[1])
@@ -373,6 +407,42 @@ def _h_transpose(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Ope
     if d0 == d1:
         return src
     return self.emit("permute", "permute", [src], shape, dtype, node.name, dims=tuple(dims))
+
+
+def _cut(
+    self: _Normaliser, node: Node, src: Value, axis: int, start: int, step: int, count: int
+) -> Value:
+    """`count` elements of one axis, every `step` from `start`."""
+    rank = len(src.shape)
+    shape = tuple(count if i == axis else d for i, d in enumerate(src.shape))
+    starts = tuple(start if i == axis else 0 for i in range(rank))
+    steps = tuple(step if i == axis else 1 for i in range(rank))
+    attrs = {"starts": starts, "steps": steps, "shape": shape}
+    return self.emit("slice", "slice", [src], shape, src.dtype, node.name + "_cut", **attrs)
+
+
+def _h_slice(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    src = self.tensor(node.args[0])
+    axis, start, _, step = (*node.args[1:], *(0, None, None, 1)[len(node.args) - 1 :])
+    axis %= len(src.shape)
+    size = src.shape[axis]
+    start = start or 0
+    start = min(max(start + size if start < 0 else start, 0), size)
+    return _cut(self, node, src, axis, start if shape[axis] else 0, step, shape[axis])
+
+
+def _h_split(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> list[Value]:
+    src, sizes = self.tensor(node.args[0]), node.args[1]
+    axis = (node.args[2] if len(node.args) > 2 else 0) % len(src.shape)
+    starts = [sum(sizes[:i]) for i in range(len(sizes))]
+    return [_cut(self, node, src, axis, a, 1, n) for a, n in zip(starts, sizes, strict=True)]
+
+
+def _h_select(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    src, axis, index = self.tensor(node.args[0]), node.args[1], node.args[2]
+    axis %= len(src.shape)
+    one = _cut(self, node, src, axis, index % src.shape[axis], 1, 1)
+    return self.emit("reshape", "reshape", [one], shape, dtype, node.name, shape=shape)
 
 
 def _h_t(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
@@ -484,8 +554,22 @@ def _h_var_mean(self: _Normaliser, node: Node, shape: None, dtype: None) -> tupl
 
 # -- matmul -----------------------------------------------------------------------------
 def _h_matmul(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    """Batch axes stay separate, so operands with permuted batches are read in place."""
     a, b = self.tensor(node.args[0]), self.tensor(node.args[1])
-    return self.emit("matmul", "matmul", [a, b], shape, dtype, node.name)
+
+    def reshape(x: Value, target: Shape) -> Value:
+        if x.shape == target:
+            return x
+        return self.emit("reshape", "reshape", [x], target, dtype, node.name + "_r", shape=target)
+
+    if len(a.shape) == 1:
+        a = reshape(a, (1, *a.shape))
+    if len(b.shape) == 1:
+        b = reshape(b, (*b.shape, 1))
+    if len(b.shape) == 2 and len(a.shape) > 2:  # one product with more rows
+        a = reshape(a, (math.prod(a.shape[:-1]), a.shape[-1]))
+    out = matmul_shape(a.shape, b.shape)
+    return reshape(self.emit("matmul", "matmul", [a, b], out, dtype, node.name), shape)
 
 
 def _h_addmm(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
@@ -530,6 +614,8 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     **{f"aten.{n}": _binary(n) for n in COMPARE},
     **{f"prims.{n}": _binary(n) for n in COMPARE},
     "aten.square": _h_square,
+    "aten.isnan": _h_isnan,
+    "aten.any": _h_any,
     "aten.clamp": _h_clamp,
     "aten.clamp_min": _h_clamp_min,
     "aten.clamp_max": _h_clamp_max,
@@ -551,11 +637,15 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.view": _h_reshape,
     "aten._unsafe_view": _h_reshape,
     "aten.reshape": _h_reshape,
+    "aten.as_strided": _h_as_strided,
     "aten.unsqueeze": _h_reshape,
     "aten.squeeze": _h_reshape,
     "aten.flatten": _h_reshape,
     "prims.view_of": _h_alias,
     "aten.permute": _h_permute,
+    "aten.slice": _h_slice,
+    "aten.select": _h_select,
+    "aten.split_with_sizes": _h_split,
     "aten.transpose": _h_transpose,
     "aten.t": _h_t,
     "aten.expand": _h_expand,
@@ -578,6 +668,7 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.addmm": _h_addmm,
     # constants
     "aten.full": _h_full,
+    "aten.full_like": _h_full,
     "aten.scalar_tensor": _h_scalar_tensor,
     "aten.zeros": _h_zeros,
     "aten.ones": _h_ones,

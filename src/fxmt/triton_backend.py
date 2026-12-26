@@ -186,6 +186,10 @@ def _view_step(r: Region) -> str:
         fill = _literal(op.attrs["value"], op.output.dtype)
         dtype = _TORCH_TYPES[op.output.dtype]
         return f"{out} = torch.full({list(op.output.shape)}, {fill}, dtype={dtype}, device=device)"
+    if r.kind == "slice":
+        axes = zip(op.attrs["starts"], op.attrs["steps"], op.attrs["shape"], strict=True)
+        cuts = ", ".join(f"{i}:{i + n * step}:{step}" for i, step, n in axes)
+        return f"{out} = v_{op.tensor_inputs[0].name}[{cuts}]"
     call = {"reshape": "reshape", "permute": "permute", "broadcast": "expand"}[r.kind]
     arg = op.attrs["dims"] if r.kind == "permute" else op.output.shape
     return f"{out} = v_{op.tensor_inputs[0].name}.{call}({list(arg)})"

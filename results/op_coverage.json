@@ -1,7 +1,7 @@
 {
   "command": "uv run python scripts/op_coverage.py",
   "torch": "2.16.0",
-  "compiled": 35,
+  "compiled": 45,
   "total": 58,
   "modules": {
     "nn.Linear": {
@@ -21,16 +21,16 @@
       "kernels": 1
     },
     "nn.GroupNorm": {
-      "compiled": false,
-      "reason": "native_group_norm: no rule for aten::native_group_norm"
+      "compiled": true,
+      "kernels": 3
     },
     "nn.InstanceNorm1d": {
-      "compiled": false,
-      "reason": "_native_batch_norm_legit: no rule for aten::_native_batch_norm_legit.no_stats"
+      "compiled": true,
+      "kernels": 1
     },
     "nn.BatchNorm1d": {
-      "compiled": false,
-      "reason": "_native_batch_norm_legit_no_training: no rule for aten::_native_batch_norm_legit_no_training"
+      "compiled": true,
+      "kernels": 1
     },
     "nn.Dropout": {
       "compiled": true,
@@ -41,12 +41,12 @@
       "kernels": 1
     },
     "nn.MultiheadAttention": {
-      "compiled": false,
-      "reason": "select: no rule for aten::select.int"
+      "compiled": true,
+      "kernels": 8
     },
     "nn.TransformerEncoderLayer": {
-      "compiled": false,
-      "reason": "select: no rule for aten::select.int"
+      "compiled": true,
+      "kernels": 12
     },
     "nn.Embedding": {
       "compiled": false,
@@ -74,11 +74,11 @@
     },
     "nn.LSTM": {
       "compiled": false,
-      "reason": "slice_1: no rule for aten::slice.Tensor"
+      "reason": "cat: no rule for aten::cat"
     },
     "nn.GRU": {
       "compiled": false,
-      "reason": "slice_1: no rule for aten::slice.Tensor"
+      "reason": "cat: no rule for aten::cat"
     },
     "nn.CosineSimilarity": {
       "compiled": true,
@@ -101,16 +101,16 @@
       "kernels": 1
     },
     "nn.KLDivLoss": {
-      "compiled": false,
-      "reason": "isnan: no rule for aten::isnan"
+      "compiled": true,
+      "kernels": 1
     },
     "nn.CrossEntropyLoss": {
       "compiled": false,
       "reason": "gather: no rule for aten::gather"
     },
     "F.scaled_dot_product_attention": {
-      "compiled": false,
-      "reason": "any_1: no rule for aten::any.dim"
+      "compiled": true,
+      "kernels": 5
     },
     "F.normalize": {
       "compiled": true,
@@ -157,8 +157,8 @@
       "reason": "arange: no rule for aten::arange.start_step"
     },
     "indexing": {
-      "compiled": false,
-      "reason": "slice_1: no rule for aten::slice.Tensor"
+      "compiled": true,
+      "kernels": 0
     },
     "F.relu": {
       "compiled": true,
@@ -221,16 +221,16 @@
       "kernels": 1
     },
     "F.softshrink": {
-      "compiled": false,
-      "reason": "isnan: no rule for aten::isnan"
+      "compiled": true,
+      "kernels": 1
     },
     "F.logsigmoid": {
       "compiled": true,
       "kernels": 1
     },
     "F.glu": {
-      "compiled": false,
-      "reason": "slice_1: no rule for aten::slice.Tensor"
+      "compiled": true,
+      "kernels": 1
     },
     "F.softmin": {
       "compiled": true,
