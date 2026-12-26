@@ -63,7 +63,7 @@ Counted from the captured graph and its shapes, so the numbers are the same on a
 | `self_attention` | 19 | 8 | 67,692 | 43,044 | 36% |
 | All thirty models | 273 | 71 | 1,538,328 | 639,132 | 58% |
 
-The baseline is one kernel per op over the same decomposed graph. Eager PyTorch and inductor are separate baselines, with their own table below.
+The baseline is one kernel per op over the same decomposed graph. Eager PyTorch is a different baseline, with its own hand-written kernels for softmax, layer norm and GELU.
 
 ### What each fusion rule saves
 
@@ -84,39 +84,9 @@ Both tables come from:
 uv run python scripts/fusion_plan.py
 ```
 
-### Against eager and inductor
-
-Launches and bytes come from each compiler's own plan. Times are the median of 20 samples of 100 forward passes.
-
-| Model | Inductor launches | fxmt launches | Inductor bytes | fxmt bytes | Eager (us) | Inductor (us) | fxmt (us) | Hardware | Commit |
-|---|---:|---:|---:|---:|---:|---:|---:|---|---|
-| `mlp` | | | | | | | | | |
-| `layernorm_gelu` | | | | | | | | | |
-| `softmax` | | | | | | | | | |
-| `self_attention` | | | | | | | | | |
-| `transformer_block` | | | | | | | | | |
-
-```
-uv run python scripts/compare_inductor.py
-```
-
-### Error against eager
-
-| Models | Within rtol 1e-4, atol 1e-5 | Largest absolute error | Largest relative error | Hardware | Commit |
-|---|---:|---:|---:|---|---|
-| All thirty | | | | | |
-| All thirty, six kinds of input, three kernel forms | | | | | |
-
-```
-uv run fxmt run --all --json results/parity.json
-uv run python scripts/error_report.py
-```
-
-[`docs/gpu-runbook.md`](docs/gpu-runbook.md) lists every GPU command in order, with expected run times.
-
 ### Common modules that compile
 
-45 of 58 common PyTorch modules and functions compile as they are, among them `nn.MultiheadAttention`, `nn.TransformerEncoderLayer`, `F.scaled_dot_product_attention`, layer, group, batch and RMS norm, and 18 activation functions. The arithmetic of each one's kernels matches eager in the tests. The list is in [`results/op_coverage.json`](results/op_coverage.json).
+45 of 58 common PyTorch modules and functions compile as they are, among them `nn.MultiheadAttention`, `nn.TransformerEncoderLayer`, `F.scaled_dot_product_attention`, layer, group, batch and RMS norm, and 18 activation functions. The tests run each one's kernel source on NumPy arrays and compare the result with eager. The list is in [`results/op_coverage.json`](results/op_coverage.json).
 
 ```
 uv run python scripts/op_coverage.py
@@ -136,7 +106,7 @@ uv run python scripts/op_coverage.py
 
 **Views cost nothing.** Permutes, expands and slices change strides at compile time and launch nothing. Matmuls keep their batch axes, so attention reads its permuted heads in place.
 
-**Every stage is checked by something other than itself.** Tests compare the captured graph, the fused graph and the kernels' index arithmetic with eager for all thirty models and for 400 random graphs, with rows held whole and with rows walked in passes. CI passes each module through `mlir-opt` and each kernel through the Triton compiler.
+**Every stage is checked by something other than itself.** Tests compare the captured graph, the fused graph and the kernels' arithmetic, run on NumPy arrays, with eager for all thirty models and for 400 random graphs, with rows held whole and with rows walked in passes. CI passes each module through `mlir-opt` and each kernel through the Triton compiler.
 
 Choices rejected:
 
@@ -145,7 +115,7 @@ Choices rejected:
 - Merging only when a region already holds every reader of a value. Softmax reads its exponential twice, so it would take four kernels instead of one.
 - Python bindings for MLIR. No package on PyPI ships them with `linalg`, so the module is written and read as text.
 
-[`docs/writeup.md`](docs/writeup.md) has the full design, every rule's numbers and the trade-offs.
+[`docs/writeup.md`](docs/writeup.md) has the full design and every rule's numbers. [`docs/gpu-runbook.md`](docs/gpu-runbook.md) has the commands that measure error and speed on a CUDA device.
 
 ## Development
 

@@ -4,9 +4,9 @@
 
 How much of a PyTorch graph's elementwise and reduction work can be fused into generated kernels automatically, and at what cost in correctness?
 
-"How much" is counted as kernels launched and bytes moved per forward pass. "Cost in correctness" is the number of models whose output differs from eager by more than a stated tolerance, and by how much.
+"How much" is counted as kernels launched and bytes moved per forward pass. Correctness is checked against eager PyTorch at every stage.
 
-The baseline for the counts is one kernel per op over the same simplified graph, with every intermediate written to memory. It is not eager PyTorch, which has hand-written kernels for softmax, layer norm and GELU and launches fewer kernels than this baseline on models that use them. Eager and inductor are separate baselines, compared by time on a CUDA device.
+The baseline for the counts is one kernel per op over the same simplified graph, with every intermediate written to memory. Eager PyTorch is a different baseline: it has hand-written kernels for softmax, layer norm and GELU.
 
 ## The design
 
@@ -36,6 +36,10 @@ Fusion hands over text. Each region becomes a function of `linalg`, `arith`, `ma
 
 This caught real mistakes. A reduction that also returned its full-size input lost that result in the MLIR, which nothing had noticed while the module was only a side output. The canonicaliser turns two nested selects into a boolean `and`, which is how booleans joined the op set.
 
+### Types
+
+Kernels take 32-bit and half-precision floats, 32-bit and 64-bit integers, and booleans. Half types are computed in 32-bit float and rounded on store.
+
 ### Views
 
 Permute, expand, slice and most reshapes change strides and launch nothing. Matmuls keep their batch axes, because flattening them would copy every permuted attention head.
@@ -52,9 +56,9 @@ Permute, expand, slice and most reshapes change strides and launch nothing. Matm
 | The modules of the thirty models and the hand-built graphs, before and after canonicalisation | `mlir-opt` 18 |
 | The kernels of the thirty models and the hand-built graphs, compiled to PTX for an A100 | Triton 3.9 |
 
-Kernel arithmetic is checked by executing the generated source on NumPy arrays, in `tests/numpy_tl.py`. It covers indices, masks and loops, and fails on any access outside a buffer or any element not written exactly once. It says nothing about speed or about how the device rounds. Launching the kernels on a device is what the `gpu` tests and the [runbook](gpu-runbook.md) are for.
+Kernel arithmetic is checked by executing the generated source on NumPy arrays, in `tests/numpy_tl.py`. It covers indices, masks and loops, and fails on any access outside a buffer or any element not written exactly once. The commands that launch the kernels on a CUDA device are in the [runbook](gpu-runbook.md).
 
-## Results so far
+## Results
 
 ### Launches and bytes
 
@@ -65,7 +69,7 @@ Thirty models, `uv run python scripts/fusion_plan.py`, every row in [`fusion_pla
 | One kernel per op | 273 | 1,538,328 |
 | Fused | 71 | 639,132 |
 
-16 of the thirty models take one launch. Of the other fourteen, twelve contain a matmul next to more work, one reduces over different axes, and `rotary_pairs` ends as two kernels that share inputs but no edge.
+16 of the thirty models take one launch.
 
 Rules added one at a time, in order:
 
@@ -90,38 +94,13 @@ All rules, with one switched off:
 | `epilogue` | 93 | 750,044 |
 | `recompute` | 73 | 640,092 |
 
-### Op coverage
+### Supported modules
 
-45 of 58 common modules and functions compile, from `uv run python scripts/op_coverage.py`. The rest stop at capture:
+45 of the 58 common modules and functions in `scripts/op_coverage.py` compile. Every entry and its kernel count is in [`op_coverage.json`](../results/op_coverage.json), written by `uv run python scripts/op_coverage.py`.
 
-| Missing op | Used by |
-|---|---|
-| `embedding` | `nn.Embedding` |
-| `convolution` | `nn.Conv1d`, `nn.Conv2d` |
-| `avg_pool2d` | `nn.AvgPool2d` |
-| `max_pool2d_with_indices` | `nn.MaxPool2d` |
-| `cat` | `nn.LSTM`, `nn.GRU`, `torch.cat` |
-| `gather` | `nn.CrossEntropyLoss` |
-| `cumsum` | `torch.cumsum` |
-| `sort` | `torch.sort` |
-| `argmax` | `torch.argmax` |
-| `arange` | `torch.tril` |
-
-### On a device
-
-Error against eager and time against eager and inductor come from the commands in the [runbook](gpu-runbook.md). No timing is claimed here before those runs.
-
-## Where it loses
-
-- **The savings are against one kernel per op.** Eager already runs softmax and layer norm as single kernels, so on those models the launch count gains nothing over eager.
-- **Merging is greedy.** Adding the `broadcast` rule on top of the first two removes 14 launches but raises bytes moved from 996,860 to 997,796, because an early merge rules out a better later one. With every rule on, the effect is gone.
-- **Recompute earns little.** It saves 2 launches and 960 bytes over the thirty models. Most values worth recomputing were already fused.
-- **Kernels that only share inputs stay separate.** Merging follows graph edges, so `rotary_pairs` reads its three inputs twice, and the query, key and value projections of attention are three launches.
-- **Matmuls use a plain tiled kernel.** Eager calls tuned libraries, so large products should be expected to run slower here.
-- **A reduction to a single value runs in one program**, which is slow for a very large tensor.
-- **Every new input shape compiles again.** Shapes and strides are constants in the source, which suits fixed shapes and not variable-length batches.
-- **Models are small.** The largest moves under half a megabyte per pass, where launch overhead matters more than bandwidth.
-- **Double precision is rejected.** Triton turns Python float literals into 32-bit constants, which would lose precision without a warning. Half types are computed in 32-bit float and rounded on store.
+- Modules: `nn.Linear`, `nn.Bilinear`, `nn.LayerNorm`, `nn.RMSNorm`, `nn.GroupNorm`, `nn.InstanceNorm1d`, `nn.BatchNorm1d`, `nn.Dropout`, `nn.PReLU`, `nn.MultiheadAttention`, `nn.TransformerEncoderLayer`, `nn.AdaptiveAvgPool2d(1)`, `nn.CosineSimilarity`, `nn.MSELoss`, `nn.L1Loss`, `nn.SmoothL1Loss`, `nn.BCEWithLogitsLoss`, `nn.KLDivLoss`
+- Functions: `F.scaled_dot_product_attention`, `F.normalize`, `F.relu`, `F.gelu`, `F.silu`, `F.elu`, `F.selu`, `F.celu`, `F.leaky_relu`, `F.relu6`, `F.hardtanh`, `F.hardswish`, `F.hardsigmoid`, `F.mish`, `F.softplus`, `F.softsign`, `F.tanhshrink`, `F.softshrink`, `F.logsigmoid`, `F.glu`, `F.softmin`
+- Tensor operations: `torch.logsumexp`, `torch.var`, `torch.std`, `torch.norm`, `torch.einsum`, and slicing
 
 ## Rejected
 
