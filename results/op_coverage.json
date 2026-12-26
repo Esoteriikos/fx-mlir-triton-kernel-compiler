@@ -1,7 +1,7 @@
 {
   "command": "uv run python scripts/op_coverage.py",
   "torch": "2.16.0",
-  "compiled": 41,
+  "compiled": 45,
   "total": 58,
   "modules": {
     "nn.Linear": {
@@ -21,8 +21,8 @@
       "kernels": 1
     },
     "nn.GroupNorm": {
-      "compiled": false,
-      "reason": "as_strided: no rule for aten::as_strided"
+      "compiled": true,
+      "kernels": 3
     },
     "nn.InstanceNorm1d": {
       "compiled": true,
@@ -41,12 +41,12 @@
       "kernels": 1
     },
     "nn.MultiheadAttention": {
-      "compiled": false,
-      "reason": "full_like: no rule for aten::full_like"
+      "compiled": true,
+      "kernels": 8
     },
     "nn.TransformerEncoderLayer": {
-      "compiled": false,
-      "reason": "full_like: no rule for aten::full_like"
+      "compiled": true,
+      "kernels": 12
     },
     "nn.Embedding": {
       "compiled": false,
@@ -109,8 +109,8 @@
       "reason": "gather: no rule for aten::gather"
     },
     "F.scaled_dot_product_attention": {
-      "compiled": false,
-      "reason": "full_like: no rule for aten::full_like"
+      "compiled": true,
+      "kernels": 5
     },
     "F.normalize": {
       "compiled": true,
