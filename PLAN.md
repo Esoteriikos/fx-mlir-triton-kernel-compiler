@@ -6,6 +6,10 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 **Resume names:** ML Compiler Kernel Lab
 
+## Status
+
+Level 1 of 4 in progress (started 2026-12-25). Level tracking lives here, not in the README.
+
 ## The question
 
 How much of a PyTorch graph's elementwise and reduction work can be fused into
@@ -21,10 +25,9 @@ tolerance, and by how much.
 - Eager PyTorch: one kernel per op, every intermediate written to memory. This
   is the correctness reference and the "no fusion" count.
 - `torch.compile(backend="inductor")`: the production fusion compiler. Its
-  scheduler decides fusion groups for the same graph. Its kernel count and its
-  own estimate of bytes accessed are the measured comparison. Inductor's
-  Triton output needs a GPU; its C++ output runs on CPU and uses the same
-  scheduler, so the CPU plan is what is compared here.
+  scheduler decides fusion groups for the same graph. Its kernel count, its
+  own estimate of bytes accessed, and its wall time are the measured
+  comparison.
 
 ## The hard problem
 
@@ -43,21 +46,18 @@ the shapes are only known at trace time.
 
 ```
 torch.nn.Module + example inputs
-  -> torch.export (ATen graph with shapes and dtypes)      front end, CPU
-  -> normalise into the internal IR                         front end, CPU
-  -> fusion pass: regions                                   middle end, CPU
-  -> verifier                                               middle end, CPU
-  -> MLIR text (linalg on tensors), one func per region     middle end, CPU
-  -> backend
-       reference: run each region with PyTorch eager        CPU
-       triton:    one Triton kernel source per region        CPU interpreter in Docker; GPU later
+  -> torch.export (ATen graph with shapes and dtypes)      front end
+  -> normalise into the internal IR                         front end
+  -> fusion pass: regions                                   middle end
+  -> verifier                                               middle end
+  -> MLIR text (linalg on tensors), one func per region     middle end
+  -> Triton: one @triton.jit kernel per region, launched on CUDA
 ```
 
-Front end and middle end run and are tested on CPU, on Windows, with no GPU.
-The Triton backend is exercised under `TRITON_INTERPRET=1`, which runs Triton
-kernels through NumPy on a Linux CPU, inside Docker here and natively on the
-Ubuntu CI runner. Real GPU timing is not possible on this machine and is
-deferred; the README says so.
+The front end, fusion pass, verifier and MLIR emitter are pure logic over
+shapes and dtypes and are unit tested as such. Kernel execution tests are
+marked `gpu` and skip when `torch.cuda.is_available()` is false. Eager PyTorch
+is the comparison oracle inside `tests/`, not a backend.
 
 ### Internal IR
 
@@ -95,8 +95,8 @@ Each rule is a named function with a test. Rules at level 1:
 Not at level 1, planned for level 3: reduction followed by elementwise on the
 same row (softmax, layer norm in one kernel), recompute of a cheap producer
 into two regions, and matmul epilogues. With the level 1 rules softmax is three
-kernels, layer norm is four; inductor does better, and the level 2 table shows
-by how much. That gap is the level 3 work.
+kernels and layer norm is four; inductor does better, and the level 2 table
+shows by how much. That gap is the level 3 work.
 
 ### Verifier
 
@@ -110,63 +110,55 @@ produced. The verifier runs in tests on every model, before and after fusion.
 Each region is emitted as one `func.func` with a single `linalg.generic` on
 tensors (pointwise regions: all parallel iterators; reduction regions: a
 reduction iterator with the prologue ops in the body), or `linalg.matmul`,
-`linalg.batch_matmul`, `tensor.reshape`, `linalg.transpose`. The text is
-validated by `mlir-opt` (parse and verify).
+`linalg.batch_matmul`, `tensor.reshape`, `linalg.transpose`. The emitter has
+unit tests on the text. A test marked `mlir` runs `mlir-opt` (parse and verify)
+on every emitted module and skips when the binary is absent; CI installs it.
 
-Decision, 2026-12-25: no MLIR Python binding with `linalg` installs on
-Windows. The PyPI `mlir` package is an empty placeholder. `jaxlib` ships MLIR
-bindings but only registers `builtin`, `func`, `arith`, `math`, `scf`,
-`memref`, `vector` and the HLO dialects; `tensor` and `linalg` are absent, so
-it cannot parse this project's output. The emitter is therefore text only,
-and validation runs `mlir-opt` from the distribution's LLVM packages inside the
-Docker image (and on the Ubuntu CI runner). The emitter has unit tests that do
-not need `mlir-opt`; the `mlir-opt` check is a separate test marked `mlir`
-that skips when the binary is absent.
+Decision, 2026-12-25: the emitter is text only. No MLIR Python binding with
+`linalg` installs from PyPI: the `mlir` package is an empty placeholder, and
+`jaxlib` ships MLIR bindings without the `tensor` and `linalg` dialects.
+Validation therefore goes through `mlir-opt` from an LLVM distribution.
 
-### Backends
+### Triton backend
 
-- `reference`: executes the fused graph region by region with PyTorch eager
-  ops on the region's inputs. It proves the fusion pass preserved semantics
-  independent of any kernel generation.
-- `triton`: for each region, generates Python source for a `@triton.jit`
-  kernel and a launcher. Pointwise regions are one flat 1-D kernel with
-  stride-based broadcast indexing. Reduction regions are one program per
-  output element, looping over the reduced extent in blocks, with the
-  pointwise prologue applied to loaded values. Matmul uses a tiled kernel.
-  Reshape and permute are strides and launch no kernel where possible.
-  Runs under `TRITON_INTERPRET=1` on Linux CPU.
+For each region, the backend generates Python source for a `@triton.jit`
+kernel and a launcher, with shapes and strides specialised as constants.
+Pointwise regions are one flat 1-D kernel with stride-based broadcast
+indexing. Reduction regions run one program per output element, looping over
+the reduced extent in blocks, with the pointwise prologue applied to loaded
+values. Matmul is a tiled `tl.dot` kernel. Reshape and permute are strides
+and launch no kernel where possible. Compiled kernels are cached per graph.
 
 ## Levels
 
 1. **Works**: `fxmt compile` on a model prints the IR before and after fusion
-   and the MLIR, runs the reference backend, and compares against eager. A
-   suite of 30 small models (MLP blocks, layer norm and GELU, softmax,
-   attention scores) passes against eager within tolerance on the reference
-   backend in CI. Triton kernels run under the interpreter in Docker for the
-   same suite.
+   and the MLIR, generates the Triton kernels, and `fxmt run` executes them on
+   CUDA and reports max abs and rel error versus eager. A suite of 30 small
+   models (MLP blocks, layer norm and GELU, softmax, attention scores) has
+   front end, fusion, verifier and emitter tests in CI and `gpu`-marked
+   execution tests.
 2. **Measured**: kernels launched and bytes moved before and after fusion for
-   every model in the suite, next to inductor's kernel count and its own bytes
-   estimate for the same graph, in `results/` with the command. No timing,
-   since there is no GPU; the README says so.
+   every model in the suite, next to inductor's kernel count and bytes
+   estimate for the same graph, plus wall time of both on a GPU, in
+   `results/` with the command.
 3. **Hard part**: single-pass row kernels for reduce-then-elementwise, with
    the block-size decision made from shapes, and recompute of cheap producers.
    Tests show kernel count and bytes drop per rule, and correctness holds.
 4. **Proven**: shape edge cases (size-1 dims, non-contiguous inputs, rows
    larger than a block), failure report per model with max abs and rel error,
-   GPU timing against inductor when a GPU is available, limits stated.
+   limits stated.
 
 ## Done criteria for level 1
 
-- `uv run fxmt compile --model mlp` runs on Windows CPU and prints the
-  before/after IR, the MLIR text, kernel count, and `max abs error` versus
-  eager.
-- `uv run pytest` passes: 30 models on the reference backend, fusion rule
-  tests, verifier tests, emitter tests.
-- `docker build` of the Linux image and `pytest -m triton` under
-  `TRITON_INTERPRET=1` passes the same 30 models on the Triton backend.
-- `mlir-opt` accepts every emitted module in the Docker image.
-- CI green on Ubuntu: ruff, pytest (reference), pytest -m triton (interpreter).
-- README in the STANDARDS layout, status `Level 1 of 4`, no GPU numbers claimed.
+- `uv run fxmt compile --model mlp` prints the before/after IR, the MLIR text,
+  the kernel count, and writes the generated Triton source.
+- `uv run fxmt run --model mlp` on a CUDA machine executes the kernels and
+  prints `max abs error` and `max rel error` versus eager for the model.
+- `uv run pytest` passes: 30 models through front end, fusion and verifier,
+  fusion rule tests, emitter tests; `gpu` tests run when CUDA is present.
+- `mlir-opt` accepts every emitted module (test marked `mlir`, run in CI).
+- CI green on Ubuntu: ruff, pytest.
+- README in the STANDARDS layout with the results table header and commands.
 
 ## Decisions
 
@@ -174,8 +166,12 @@ that skips when the binary is absent.
   ATen op set with shapes attached, and lifts parameters to inputs, so the
   normaliser handles one spelling of each op instead of `torch.add`,
   `Tensor.add`, `operator.add` and `nn.Module` variants.
-- 2026-12-25: text MLIR validated by `mlir-opt` in Docker; see "MLIR" above.
+- 2026-12-25: decompositions are PyTorch's default export table extended with
+  `native_layer_norm`, `_softmax`, `gelu`, `silu`, `var_mean` and `var`, so
+  those arrive as primitive elementwise and reduction ops. `prims.var` is
+  expanded by the normaliser itself.
+- 2026-12-25: text MLIR validated by `mlir-opt`; see "MLIR" above.
 - 2026-12-25: no value is computed twice at level 1. Recompute is a level 3
   rule with its own measurement.
-- 2026-12-25: the inductor comparison is its CPU plan (kernel count and bytes
-  estimate), not its GPU output, because the machine has no GPU.
+- 2026-12-25: Triton is the only execution backend. Eager PyTorch is the
+  oracle in tests and the "no fusion" baseline in measurements.
