@@ -31,8 +31,9 @@ UNARY = (
 )
 BINARY = ("add", "sub", "mul", "div", "pow", "maximum", "minimum")
 COMPARE = ("gt", "ge", "lt", "le", "eq", "ne")
+LOGICAL = ("and", "or", "xor")  # on booleans only
 TERNARY = ("where",)
-ELEMENTWISE = UNARY + BINARY + COMPARE + TERNARY + ("cast",)
+ELEMENTWISE = UNARY + BINARY + COMPARE + LOGICAL + TERNARY + ("cast",)
 
 REDUCTIONS = ("sum", "max", "min", "mean")
 
@@ -245,6 +246,8 @@ def infer_shape_dtype(op: Op) -> tuple[Shape, str]:
             dtypes = {t.dtype for t in tensors[1:]} if len(tensors) > 1 else dtypes
         if len(dtypes) != 1:
             raise ValueError(f"mixed dtypes in {op.name}: {sorted(dtypes)}")
+        if op.name in LOGICAL and dtypes != {"bool"}:
+            raise ValueError(f"{op.name} on {dtypes.pop()}")
         dtype = "bool" if op.name in COMPARE else dtypes.pop()
         return broadcast_shapes(*(t.shape for t in tensors)), dtype
     if op.kind == "broadcast":

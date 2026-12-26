@@ -68,7 +68,10 @@ def integer_ops() -> Graph:
 def booleans() -> Graph:
     b = Builder()
     x, mask = b.input("x", 4), b.input("mask", 4, dtype="bool")
-    return b.graph(b.ew("where", b.ew("eq", mask, Scalar(False)), x, Scalar(0.0)))
+    off = b.ew("eq", mask, Scalar(False))
+    big = b.ew("gt", x, Scalar(0.5))
+    chosen = b.ew("or", b.ew("and", off, big), b.ew("xor", mask, big))
+    return b.graph(b.ew("where", off, x, Scalar(0.0)), b.ew("where", chosen, x, Scalar(2.0)))
 
 
 def casts() -> Graph:

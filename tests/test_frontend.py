@@ -5,6 +5,7 @@ import torch.nn.functional as F
 
 from fxmt.frontend import UnsupportedOp, capture
 from fxmt.ir import Scalar
+from fxmt.models import Fn
 from fxmt.verify import verify_graph
 from ir_eval import assert_close, run_graph
 
@@ -167,3 +168,47 @@ def test_printer_round_trips_names():
     text = str(g)
     assert text.startswith("graph(%x: f32[3,5])")
     assert "reduce.max %x dims=[1] keepdim=True" in text
+
+
+def test_boolean_operators():
+    def model(x, y):
+        a, b = x > 0, y > 0
+        return torch.where((a & b) | (a ^ b), x, y), torch.logical_and(a, ~b).to(x.dtype)
+
+    x, y = torch.randn(4, 3), torch.randn(3)
+    graph = capture(Fn(model), (x, y))
+    assert {"and", "or", "xor"} <= {op.name for op in graph.ops}
+    assert_close(run_graph(graph, [x, y]), list(model(x, y)))
+    with pytest.raises(UnsupportedOp, match="boolean operands"):
+        capture(Fn(lambda n: n & 3), (torch.arange(4),))
+
+
+class MaskedFill(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("mask", torch.ones(4, 4).tril() == 0, persistent=False)
+
+    def forward(self, x):
+        return x.masked_fill(self.mask, float("-inf")).softmax(-1)
+
+
+def test_non_persistent_buffer_is_a_parameter():
+    model, x = MaskedFill(), torch.randn(2, 4, 4)
+    graph = capture(model, (x,))
+    assert len(graph.param_values) == 1
+    assert_close(run_graph(graph, [x]), [model(x)])
+
+
+class Counter(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("total", torch.zeros(3))
+
+    def forward(self, x):
+        self.total.add_(x)
+        return x * 2
+
+
+def test_writing_to_a_buffer_is_an_error():
+    with pytest.raises(UnsupportedOp, match="writes to total"):
+        capture(Counter(), (torch.ones(3),))

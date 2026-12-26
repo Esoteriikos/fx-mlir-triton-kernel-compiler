@@ -19,6 +19,7 @@ from torch.fx import Node
 from .ir import (
     BINARY,
     COMPARE,
+    LOGICAL,
     UNARY,
     Graph,
     Op,
@@ -133,12 +134,16 @@ class _Normaliser:
         kinds = {s.arg.name: s for s in sig.input_specs if hasattr(s.arg, "name")}
         outputs: list[Value] = []
         for node in self.ep.graph_module.graph.nodes:
+            if node.target is torch.ops.aten._assert_tensor_metadata.default:
+                continue  # shapes and dtypes are fixed at capture, so it always holds
             if node.op == "placeholder":
                 self.placeholder(node, kinds[node.name])
             elif node.op == "call_function":
                 self.env[node.name] = self.call(node)
             elif node.op == "output":
-                for arg in node.args[0]:
+                for arg, spec in zip(node.args[0], sig.output_specs, strict=True):
+                    if spec.kind.name != "USER_OUTPUT":
+                        raise UnsupportedOp(f"the model writes to {spec.target}")
                     if not isinstance(arg, Node):
                         raise UnsupportedOp(f"non-tensor graph output {arg!r}")
                     v = self.env[arg.name]
@@ -162,7 +167,8 @@ class _Normaliser:
             return
         target = spec.target
         if kind in ("PARAMETER", "BUFFER"):
-            tensor = self.ep.state_dict[target]
+            stored = self.ep.state_dict
+            tensor = stored[target] if target in stored else self.ep.constants[target]
         elif kind == "CONSTANT_TENSOR":
             tensor = self.ep.constants[target]
         else:
@@ -297,6 +303,17 @@ def _h_not(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     if x.dtype != "bool":
         raise UnsupportedOp(f"{node.name}: bitwise not on {x.dtype}")
     return self.elementwise("eq", [x, Scalar(False)], node.name, shape, dtype)
+
+
+def _logical(name: str) -> Callable:
+    def h(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+        x, y = self.operand(node.args[0]), self.operand(node.args[1])
+        for v in (x, y):
+            if (v.dtype if isinstance(v, Value) else type(v.value).__name__) != "bool":
+                raise UnsupportedOp(f"{node.name}: {name} needs boolean operands")
+        return self.elementwise(name, [x, y], node.name, shape, dtype)
+
+    return h
 
 
 def _h_masked_fill(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
@@ -518,6 +535,7 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.clamp_max": _h_clamp_max,
     "aten.where": _h_where,
     "aten.masked_fill": _h_masked_fill,
+    **{f"aten.{kind}_{n}": _logical(n) for kind in ("bitwise", "logical") for n in LOGICAL},
     "aten.bitwise_not": _h_not,
     "aten.logical_not": _h_not,
     "prims.where": _h_where,

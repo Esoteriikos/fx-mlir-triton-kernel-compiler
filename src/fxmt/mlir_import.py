@@ -31,6 +31,7 @@ from .mlir import (
     _FLOAT_PREDICATES,
     _INT_OPS,
     _INT_PREDICATES,
+    _LOGICAL_OPS,
     ELEMENT_TYPES,
     MlirError,
     _operand_map,
@@ -39,7 +40,7 @@ from .regions import NotOneKernel, form_of
 from .verify import verify_fused
 
 _DTYPES = {v: k for k, v in ELEMENT_TYPES.items()}
-_SCALAR_OPS = {v: k for table in (_INT_OPS, _FLOAT_OPS) for k, v in table.items()}
+_SCALAR_OPS = {v: k for table in (_INT_OPS, _LOGICAL_OPS, _FLOAT_OPS) for k, v in table.items()}
 _CASTS = ("extf", "truncf", "sitofp", "uitofp", "fptosi", "extsi", "extui", "trunci")
 _PREDICATES = {
     "arith.cmpf": {v: k for k, v in _FLOAT_PREDICATES.items()},

@@ -58,6 +58,7 @@ _INT_OPS = {
     "maximum": "arith.maxsi",
     "minimum": "arith.minsi",
 }
+_LOGICAL_OPS = {"and": "arith.andi", "or": "arith.ori", "xor": "arith.xori"}
 _FLOAT_PREDICATES = {"gt": "ogt", "ge": "oge", "lt": "olt", "le": "ole", "eq": "oeq", "ne": "une"}
 _INT_PREDICATES = {"gt": "sgt", "ge": "sge", "lt": "slt", "le": "sle", "eq": "eq", "ne": "ne"}
 _REDUCE_OPS = {"sum": "add", "mean": "add", "max": "maximum", "min": "minimum"}
@@ -422,8 +423,8 @@ class _ScalarBody:
             return self.apply("div", [one, self.apply("add", [one, exp], dtype)], dtype)
         if name == "neg" and not is_float:
             return self.apply("sub", [self.constant(0, dtype), args[0]], dtype)
-        table = _FLOAT_OPS if is_float else _INT_OPS
-        if name not in table or dtype == "bool":
+        table = _FLOAT_OPS if is_float else _LOGICAL_OPS if dtype == "bool" else _INT_OPS
+        if name not in table:
             raise MlirError(f"no MLIR scalar op for {name} on {dtype}")
         return self.let(f"{table[name]} {', '.join(args)} : {ty}")
 
