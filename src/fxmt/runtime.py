@@ -93,3 +93,39 @@ def compile_module(
     model: torch.nn.Module, rules: tuple[Rule, ...] = DEFAULT_RULES
 ) -> CompiledModule:
     return CompiledModule(model, rules)
+
+
+def compare_with_eager(
+    model: torch.nn.Module,
+    inputs: tuple[torch.Tensor, ...],
+    rules: tuple[Rule, ...],
+    rtol: float,
+    atol: float,
+) -> dict[str, float | int | bool]:
+    """Run eager and the generated kernels on CUDA and report the largest differences.
+
+    The relative error of an element is |got - want| / max(|want|, atol / rtol), so values near
+    zero do not dominate it.
+    """
+    model = model.cuda()
+    inputs = tuple(x.cuda() for x in inputs)
+    with torch.no_grad():
+        want = model(*inputs)
+    want = want if isinstance(want, tuple) else (want,)
+    compiled = CompiledModule(model, rules)
+    got = compiled.specialise(*inputs)(*inputs)
+    abs_error = rel_error = 0.0
+    close = True
+    for g, w in zip(got, want, strict=True):
+        close &= g.shape == w.shape and torch.allclose(g, w, rtol=rtol, atol=atol, equal_nan=True)
+        difference = (g.double() - w.double()).abs()
+        if difference.numel():
+            abs_error = max(abs_error, difference.max().item())
+            scale = w.double().abs().clamp_min(atol / rtol)
+            rel_error = max(rel_error, (difference / scale).max().item())
+    return {
+        "kernels": len(compiled.specialise(*inputs).program.kernels),
+        "max_abs_error": abs_error,
+        "max_rel_error": rel_error,
+        "within_tolerance": bool(close),
+    }
