@@ -1,0 +1,557 @@
+{
+  "command": "uv run python scripts/fusion_plan.py",
+  "source": "static count over the captured graphs in src/fxmt/models.py",
+  "torch": "2.16.0",
+  "totals": {
+    "one_kernel_per_op": {
+      "launches": 290,
+      "bytes_moved": 1584624
+    },
+    "fused": {
+      "launches": 175,
+      "bytes_moved": 984996
+    }
+  },
+  "models": {
+    "mlp": {
+      "one_kernel_per_op": {
+        "kernels": 9,
+        "copies": 0,
+        "bytes_read": 271616,
+        "bytes_written": 122880,
+        "launches": 9,
+        "bytes_moved": 394496
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 173312,
+        "bytes_written": 40960,
+        "launches": 4,
+        "bytes_moved": 214272
+      }
+    },
+    "mlp_relu": {
+      "one_kernel_per_op": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 16768,
+        "bytes_written": 4160,
+        "launches": 5,
+        "bytes_moved": 20928
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 15808,
+        "bytes_written": 3200,
+        "launches": 4,
+        "bytes_moved": 19008
+      }
+    },
+    "mlp_tanh_nobias": {
+      "one_kernel_per_op": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 10592,
+        "bytes_written": 2912,
+        "launches": 3,
+        "bytes_moved": 13504
+      },
+      "fused": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 10592,
+        "bytes_written": 2912,
+        "launches": 3,
+        "bytes_moved": 13504
+      }
+    },
+    "mlp_silu_3d": {
+      "one_kernel_per_op": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 44416,
+        "bytes_written": 23040,
+        "launches": 6,
+        "bytes_moved": 67456
+      },
+      "fused": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 35200,
+        "bytes_written": 18432,
+        "launches": 5,
+        "bytes_moved": 53632
+      }
+    },
+    "mlp_leaky_relu": {
+      "one_kernel_per_op": {
+        "kernels": 7,
+        "copies": 0,
+        "bytes_read": 7072,
+        "bytes_written": 2016,
+        "launches": 7,
+        "bytes_moved": 9088
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 5440,
+        "bytes_written": 1152,
+        "launches": 4,
+        "bytes_moved": 6592
+      }
+    },
+    "swiglu": {
+      "one_kernel_per_op": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 56832,
+        "bytes_written": 20736,
+        "launches": 6,
+        "bytes_moved": 77568
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 45312,
+        "bytes_written": 13056,
+        "launches": 4,
+        "bytes_moved": 58368
+      }
+    },
+    "residual_mlp": {
+      "one_kernel_per_op": {
+        "kernels": 21,
+        "copies": 0,
+        "bytes_read": 53104,
+        "bytes_written": 29640,
+        "launches": 21,
+        "bytes_moved": 82744
+      },
+      "fused": {
+        "kernels": 10,
+        "copies": 0,
+        "bytes_read": 33824,
+        "bytes_written": 12920,
+        "launches": 10,
+        "bytes_moved": 46744
+      }
+    },
+    "layernorm": {
+      "one_kernel_per_op": {
+        "kernels": 11,
+        "copies": 0,
+        "bytes_read": 6624,
+        "bytes_written": 4688,
+        "launches": 11,
+        "bytes_moved": 11312
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 2752,
+        "bytes_written": 816,
+        "launches": 4,
+        "bytes_moved": 3568
+      }
+    },
+    "layernorm_gelu": {
+      "one_kernel_per_op": {
+        "kernels": 16,
+        "copies": 0,
+        "bytes_read": 58240,
+        "bytes_written": 45376,
+        "launches": 16,
+        "bytes_moved": 103616
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 13056,
+        "bytes_written": 4288,
+        "launches": 4,
+        "bytes_moved": 17344
+      }
+    },
+    "layernorm_2d": {
+      "one_kernel_per_op": {
+        "kernels": 11,
+        "copies": 0,
+        "bytes_read": 6312,
+        "bytes_written": 4380,
+        "launches": 11,
+        "bytes_moved": 10692
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 2688,
+        "bytes_written": 756,
+        "launches": 4,
+        "bytes_moved": 3444
+      }
+    },
+    "rmsnorm": {
+      "one_kernel_per_op": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 14760,
+        "bytes_written": 10920,
+        "launches": 6,
+        "bytes_moved": 25680
+      },
+      "fused": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 7536,
+        "bytes_written": 3696,
+        "launches": 3,
+        "bytes_moved": 11232
+      }
+    },
+    "standardise_axes": {
+      "one_kernel_per_op": {
+        "kernels": 9,
+        "copies": 0,
+        "bytes_read": 5832,
+        "bytes_written": 3900,
+        "launches": 9,
+        "bytes_moved": 9732
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 2928,
+        "bytes_written": 996,
+        "launches": 4,
+        "bytes_moved": 3924
+      }
+    },
+    "l2_normalise": {
+      "one_kernel_per_op": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 2424,
+        "bytes_written": 1632,
+        "launches": 4,
+        "bytes_moved": 4056
+      },
+      "fused": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 1632,
+        "bytes_written": 840,
+        "launches": 3,
+        "bytes_moved": 2472
+      }
+    },
+    "softmax": {
+      "one_kernel_per_op": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 16064,
+        "bytes_written": 9664,
+        "launches": 5,
+        "bytes_moved": 25728
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 12864,
+        "bytes_written": 6464,
+        "launches": 4,
+        "bytes_moved": 19328
+      }
+    },
+    "softmax_first_axis": {
+      "one_kernel_per_op": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 1240,
+        "bytes_written": 760,
+        "launches": 5,
+        "bytes_moved": 2000
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 1000,
+        "bytes_written": 520,
+        "launches": 4,
+        "bytes_moved": 1520
+      }
+    },
+    "softmax_long_row": {
+      "one_kernel_per_op": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 150024,
+        "bytes_written": 90024,
+        "launches": 5,
+        "bytes_moved": 240048
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 120024,
+        "bytes_written": 60024,
+        "launches": 4,
+        "bytes_moved": 180048
+      }
+    },
+    "softmax_temperature": {
+      "one_kernel_per_op": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 2496,
+        "bytes_written": 1680,
+        "launches": 6,
+        "bytes_moved": 4176
+      },
+      "fused": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 2088,
+        "bytes_written": 1272,
+        "launches": 5,
+        "bytes_moved": 3360
+      }
+    },
+    "log_softmax": {
+      "one_kernel_per_op": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 4048,
+        "bytes_written": 2448,
+        "launches": 6,
+        "bytes_moved": 6496
+      },
+      "fused": {
+        "kernels": 5,
+        "copies": 0,
+        "bytes_read": 3248,
+        "bytes_written": 1648,
+        "launches": 5,
+        "bytes_moved": 4896
+      }
+    },
+    "entropy": {
+      "one_kernel_per_op": {
+        "kernels": 14,
+        "copies": 0,
+        "bytes_read": 12624,
+        "bytes_written": 6888,
+        "launches": 14,
+        "bytes_moved": 19512
+      },
+      "fused": {
+        "kernels": 9,
+        "copies": 0,
+        "bytes_read": 7824,
+        "bytes_written": 2088,
+        "launches": 9,
+        "bytes_moved": 9912
+      }
+    },
+    "attention_scores": {
+      "one_kernel_per_op": {
+        "kernels": 2,
+        "copies": 0,
+        "bytes_read": 6592,
+        "bytes_written": 1920,
+        "launches": 2,
+        "bytes_moved": 8512
+      },
+      "fused": {
+        "kernels": 2,
+        "copies": 0,
+        "bytes_read": 6592,
+        "bytes_written": 1920,
+        "launches": 2,
+        "bytes_moved": 8512
+      }
+    },
+    "attention_softmax": {
+      "one_kernel_per_op": {
+        "kernels": 7,
+        "copies": 0,
+        "bytes_read": 25344,
+        "bytes_written": 13536,
+        "launches": 7,
+        "bytes_moved": 38880
+      },
+      "fused": {
+        "kernels": 6,
+        "copies": 0,
+        "bytes_read": 22752,
+        "bytes_written": 10944,
+        "launches": 6,
+        "bytes_moved": 33696
+      }
+    },
+    "attention_masked": {
+      "one_kernel_per_op": {
+        "kernels": 9,
+        "copies": 0,
+        "bytes_read": 7360,
+        "bytes_written": 4224,
+        "launches": 9,
+        "bytes_moved": 11584
+      },
+      "fused": {
+        "kernels": 7,
+        "copies": 0,
+        "bytes_read": 6336,
+        "bytes_written": 3200,
+        "launches": 7,
+        "bytes_moved": 9536
+      }
+    },
+    "attention_cosine": {
+      "one_kernel_per_op": {
+        "kernels": 9,
+        "copies": 0,
+        "bytes_read": 4704,
+        "bytes_written": 2540,
+        "launches": 9,
+        "bytes_moved": 7244
+      },
+      "fused": {
+        "kernels": 7,
+        "copies": 0,
+        "bytes_read": 3552,
+        "bytes_written": 1388,
+        "launches": 7,
+        "bytes_moved": 4940
+      }
+    },
+    "self_attention": {
+      "one_kernel_per_op": {
+        "kernels": 18,
+        "copies": 4,
+        "bytes_read": 49608,
+        "bytes_written": 27300,
+        "launches": 22,
+        "bytes_moved": 76908
+      },
+      "fused": {
+        "kernels": 16,
+        "copies": 4,
+        "bytes_read": 47304,
+        "bytes_written": 24996,
+        "launches": 20,
+        "bytes_moved": 72300
+      }
+    },
+    "transformer_block": {
+      "one_kernel_per_op": {
+        "kernels": 51,
+        "copies": 4,
+        "bytes_read": 167048,
+        "bytes_written": 95364,
+        "launches": 55,
+        "bytes_moved": 262412
+      },
+      "fused": {
+        "kernels": 31,
+        "copies": 4,
+        "bytes_read": 118472,
+        "bytes_written": 52932,
+        "launches": 35,
+        "bytes_moved": 171404
+      }
+    },
+    "rotary_pairs": {
+      "one_kernel_per_op": {
+        "kernels": 8,
+        "copies": 0,
+        "bytes_read": 3520,
+        "bytes_written": 2240,
+        "launches": 8,
+        "bytes_moved": 5760
+      },
+      "fused": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 2240,
+        "bytes_written": 960,
+        "launches": 4,
+        "bytes_moved": 3200
+      }
+    },
+    "outer_broadcast": {
+      "one_kernel_per_op": {
+        "kernels": 4,
+        "copies": 0,
+        "bytes_read": 3412,
+        "bytes_written": 4368,
+        "launches": 4,
+        "bytes_moved": 7780
+      },
+      "fused": {
+        "kernels": 1,
+        "copies": 0,
+        "bytes_read": 136,
+        "bytes_written": 1092,
+        "launches": 1,
+        "bytes_moved": 1228
+      }
+    },
+    "huber_loss": {
+      "one_kernel_per_op": {
+        "kernels": 8,
+        "copies": 0,
+        "bytes_read": 12150,
+        "bytes_written": 6754,
+        "launches": 8,
+        "bytes_moved": 18904
+      },
+      "fused": {
+        "kernels": 1,
+        "copies": 0,
+        "bytes_read": 2160,
+        "bytes_written": 4,
+        "launches": 1,
+        "bytes_moved": 2164
+      }
+    },
+    "clamped_log_range": {
+      "one_kernel_per_op": {
+        "kernels": 8,
+        "copies": 0,
+        "bytes_read": 9600,
+        "bytes_written": 6464,
+        "launches": 8,
+        "bytes_moved": 16064
+      },
+      "fused": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 3600,
+        "bytes_written": 464,
+        "launches": 3,
+        "bytes_moved": 4064
+      }
+    },
+    "transposed_sum": {
+      "one_kernel_per_op": {
+        "kernels": 3,
+        "copies": 0,
+        "bytes_read": 1072,
+        "bytes_written": 672,
+        "launches": 3,
+        "bytes_moved": 1744
+      },
+      "fused": {
+        "kernels": 2,
+        "copies": 0,
+        "bytes_read": 592,
+        "bytes_written": 192,
+        "launches": 2,
+        "bytes_moved": 784
+      }
+    }
+  }
+}
