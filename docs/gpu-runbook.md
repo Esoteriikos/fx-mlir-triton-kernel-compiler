@@ -1,6 +1,6 @@
 # GPU runbook
 
-The measurements that need a CUDA device, in the order to run them. Each command writes a file in `results/` and fills one table in the README.
+The measurements that need a CUDA device, in the order to run them. Steps 2 to 5 each write a file in `results/`.
 
 ## Machine
 
@@ -23,23 +23,23 @@ uv run python -c "import torch; print(torch.__version__, torch.cuda.get_device_n
 git rev-parse --short HEAD
 ```
 
-Note the device name and the commit. They go in the last two columns of each README table.
+Note the device name and the commit. Every published number names both.
 
 ## Runs
 
 Run times are estimates. Triton compiles each kernel on first launch and caches it, so a second run is much shorter.
 
-| Step | Command | Expected time | Writes | README row |
-|---:|---|---:|---|---|
-| 1 | `uv run pytest -q -m gpu` | 5 min | nothing | none; stop here if it fails |
-| 2 | `uv run fxmt run --all --json results/parity.json` | 5 min | `results/parity.json` | "Error against eager", all thirty |
-| 3 | `uv run python scripts/error_report.py` | 20 min | `results/error_report.json` | "Error against eager", six kinds of input |
-| 4 | `uv run python scripts/compare_inductor.py` | 15 min | `results/inductor_comparison.json` | "Against eager and inductor", all five |
-| 5 | `uv run fxmt run --all --max-row 16 --json results/parity_in_passes.json` | 5 min | `results/parity_in_passes.json` | none; for `docs/writeup.md` |
+| Step | Command | Expected time | Writes |
+|---:|---|---:|---|
+| 1 | `uv run pytest -q -m gpu` | 5 min | nothing; stop here if it fails |
+| 2 | `uv run fxmt run --all --json results/parity.json` | 5 min | `results/parity.json` |
+| 3 | `uv run python scripts/error_report.py` | 20 min | `results/error_report.json` |
+| 4 | `uv run python scripts/compare_inductor.py` | 15 min | `results/inductor_comparison.json` |
+| 5 | `uv run fxmt run --all --max-row 16 --json results/parity_in_passes.json` | 5 min | `results/parity_in_passes.json` |
 
 ## Reading the output
 
-**Step 2** prints one line per model and ends with `N of 30 models within rtol=0.0001, atol=1e-05`. It exits with 1 if any model is outside. The README row takes N, the largest `max_abs_error` and the largest `max_rel_error`:
+**Step 2** prints one line per model and ends with `N of 30 models within rtol=0.0001, atol=1e-05`. It exits with 1 if any model is outside. This prints the count inside the tolerance and the two largest errors:
 
 ```
 uv run python -c "
@@ -48,10 +48,10 @@ m = json.load(open('results/parity.json'))['models']
 print(sum(x['within_tolerance'] for x in m), max(x['max_abs_error'] for x in m), max(x['max_rel_error'] for x in m))"
 ```
 
-**Step 3** runs each model with six kinds of input and three kernel configurations, 540 runs in all. It lists every run that differs or raises, with the message, and ends with the count inside the tolerance. The input scaled by 100 is the likeliest to differ, because a fixed absolute tolerance is tight for large sums.
+**Step 3** runs each model with six kinds of input and three kernel configurations, 540 runs in all. It lists every run that differs or raises, with the message, and ends with the count inside the tolerance.
 
 **Step 4** prints launches, bytes and the three median times per model. The JSON keeps all 20 samples per compiler. If the samples of one compiler spread by more than 10%, the machine was busy: run the step again. For a single model use `--model softmax`.
 
 ## Afterwards
 
-Fill the README rows, commit the JSON files with them, and add to `docs/writeup.md` every model where inductor or eager is faster.
+Commit the JSON files unedited. Then add a results table to the README for each run, with its baseline, hardware, commit and command.
