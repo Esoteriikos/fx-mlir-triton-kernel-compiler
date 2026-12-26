@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import math
 import os
 import tempfile
 from collections.abc import Callable
@@ -99,6 +100,20 @@ def compile_module(
     return CompiledModule(model, rules, max_row)
 
 
+def largest_errors(got: torch.Tensor, want: torch.Tensor, floor: float) -> tuple[float, float]:
+    """The largest |got - want| and the largest |got - want| / max(|want|, floor).
+
+    Equal infinities and matching NaNs count as no error; a NaN on one side only is infinite.
+    """
+    if not got.numel():
+        return 0.0, 0.0
+    g, w = got.double(), want.double()
+    same = (g == w) | (g.isnan() & w.isnan())
+    difference = torch.where(same, 0.0, (g - w).abs()).nan_to_num(nan=math.inf, posinf=math.inf)
+    scale = torch.where(w.isfinite(), w.abs(), 0.0).clamp_min(floor)
+    return difference.max().item(), (difference / scale).max().item()
+
+
 def compare_with_eager(
     model: torch.nn.Module,
     inputs: tuple[torch.Tensor, ...],
@@ -109,8 +124,7 @@ def compare_with_eager(
 ) -> dict[str, float | int | bool]:
     """Run eager and the generated kernels on CUDA and report the largest differences.
 
-    The relative error of an element is |got - want| / max(|want|, atol / rtol), so values near
-    zero do not dominate it.
+    Relative errors are taken against at least atol / rtol, so values near zero do not dominate.
     """
     model = model.cuda()
     inputs = tuple(x.cuda() for x in inputs)
@@ -123,11 +137,8 @@ def compare_with_eager(
     close = True
     for g, w in zip(got, want, strict=True):
         close &= g.shape == w.shape and torch.allclose(g, w, rtol=rtol, atol=atol, equal_nan=True)
-        difference = (g.double() - w.double()).abs()
-        if difference.numel():
-            abs_error = max(abs_error, difference.max().item())
-            scale = w.double().abs().clamp_min(atol / rtol)
-            rel_error = max(rel_error, (difference / scale).max().item())
+        absolute, relative = largest_errors(g, w, atol / rtol)
+        abs_error, rel_error = max(abs_error, absolute), max(rel_error, relative)
     return {
         "kernels": len(compiled.specialise(*inputs).program.kernels),
         "max_abs_error": abs_error,
