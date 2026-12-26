@@ -59,11 +59,11 @@ Counted from the captured graph and its shapes, so the numbers are the same on a
 | `rmsnorm` | 6 | 1 | 25,680 | 7,424 | 71% |
 | `attention_softmax` | 7 | 2 | 38,880 | 16,992 | 56% |
 | `mlp` | 9 | 2 | 394,496 | 173,312 | 56% |
-| `transformer_block` | 53 | 17 | 256,172 | 127,652 | 50% |
-| `self_attention` | 22 | 11 | 76,908 | 52,260 | 32% |
-| All thirty models | 279 | 77 | 1,556,760 | 657,564 | 58% |
+| `transformer_block` | 50 | 14 | 246,956 | 118,436 | 52% |
+| `self_attention` | 19 | 8 | 67,692 | 43,044 | 36% |
+| All thirty models | 273 | 71 | 1,538,328 | 639,132 | 58% |
 
-The baseline is the decomposed graph with one kernel per op. Eager PyTorch has its own hand-written kernels for softmax, layer norm and GELU, and is timed separately below.
+The baseline is one kernel per op over the same decomposed graph. Eager PyTorch and inductor are separate baselines, with their own table below.
 
 ### What each fusion rule saves
 
@@ -73,9 +73,9 @@ Each row switches one rule off and counts what comes back over the thirty models
 |---|---|---:|---:|
 | `pointwise` | Elementwise ops over one shape share a kernel | 20 | 121,432 |
 | `prologue` | Elementwise ops run inside the reduction that reads them | 4 | 9,360 |
-| `broadcast` | A smaller operand is computed where it is broadcast | 4 | 1,104 |
-| `row` | Row reductions and the ops around them share a kernel | 42 | 118,968 |
-| `epilogue` | Elementwise ops run on a matmul's tile before it is stored | 25 | 120,704 |
+| `broadcast` | A smaller operand is computed where it is broadcast | 2 | 960 |
+| `row` | Row reductions and the ops around them share a kernel | 42 | 118,824 |
+| `epilogue` | Elementwise ops run on a matmul's tile before it is stored | 22 | 110,912 |
 | `recompute` | A cheap value is computed again when that moves fewer bytes | 2 | 960 |
 
 Both tables come from:
@@ -105,9 +105,21 @@ uv run python scripts/compare_inductor.py
 | Models | Within rtol 1e-4, atol 1e-5 | Largest absolute error | Largest relative error | Hardware | Commit |
 |---|---:|---:|---:|---|---|
 | All thirty | | | | | |
+| All thirty, six kinds of input, three kernel forms | | | | | |
 
 ```
 uv run fxmt run --all --json results/parity.json
+uv run python scripts/error_report.py
+```
+
+[`docs/gpu-runbook.md`](docs/gpu-runbook.md) lists every GPU command in order, with expected run times.
+
+### Common modules that compile
+
+45 of 58 common PyTorch modules and functions compile as they are, among them `nn.MultiheadAttention`, `nn.TransformerEncoderLayer`, `F.scaled_dot_product_attention`, layer, group, batch and RMS norm, and 18 activation functions. The arithmetic of each one's kernels matches eager in the tests. The list is in [`results/op_coverage.json`](results/op_coverage.json).
+
+```
+uv run python scripts/op_coverage.py
 ```
 
 ## Design
@@ -122,16 +134,18 @@ uv run fxmt run --all --json results/parity.json
 
 **Kernels are generated from the MLIR text.** The Triton generator reads regions back from the module and never sees the fusion pass's own objects. The module that `mlir-opt` verifies is therefore the module that runs, and `fxmt compile --mlir-opt mlir-opt` canonicalises it first.
 
-**Strides are tracked at compile time.** Permutes and expands change strides and launch nothing. A reshape copies only when no view exists.
+**Views cost nothing.** Permutes, expands and slices change strides at compile time and launch nothing. Matmuls keep their batch axes, so attention reads its permuted heads in place.
 
-**Every stage is checked by something other than itself.** Tests compare the captured graph, the fused graph and the kernels' index arithmetic with eager for all thirty models, with rows held whole and with rows walked in passes. CI passes each module through `mlir-opt` and each kernel through the Triton compiler.
+**Every stage is checked by something other than itself.** Tests compare the captured graph, the fused graph and the kernels' index arithmetic with eager for all thirty models and for 400 random graphs, with rows held whole and with rows walked in passes. CI passes each module through `mlir-opt` and each kernel through the Triton compiler.
 
 Choices rejected:
 
 - `torch.fx.symbolic_trace` for capture. It leaves several spellings of each op and no shapes.
 - Falling back to eager for an unknown op. An op without a rule is an error that names it, so a compiled model is compiled in full.
-- Merging only when a region already holds every reader of a value. Softmax reads its exponential twice, so that rule leaves it at four kernels.
+- Merging only when a region already holds every reader of a value. Softmax reads its exponential twice, so it would take four kernels instead of one.
 - Python bindings for MLIR. No package on PyPI ships them with `linalg`, so the module is written and read as text.
+
+[`docs/writeup.md`](docs/writeup.md) has the full design, every rule's numbers and the trade-offs.
 
 ## Development
 
@@ -139,6 +153,10 @@ Choices rejected:
 uv run pytest           # tests marked gpu, mlir and inductor run when their tools are present
 uv run ruff check .
 ```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
 
 ## Resume names
 
