@@ -273,6 +273,11 @@ class _Reader:
             return [_Fill(operands[0], types[-1])]
         if s.name == "tensor.reshape":
             return [self.emit("reshape", "reshape", [operands[0]], shape=types[-1].shape)]
+        if s.name == "tensor.extract_slice":
+            parts = re.findall(r"\[([^\]]*)\]", s.text)
+            starts, shape, steps = (tuple(int(x) for x in p.split(",")) for p in parts)
+            attrs = {"starts": starts, "steps": steps, "shape": shape}
+            return [self.emit("slice", "slice", [operands[0]], **attrs)]
         if s.name == "linalg.transpose":
             dims = re.search(r"permutation\s*=\s*\[([^\]]*)\]", s.text)[1]
             dims = tuple(int(d) for d in dims.split(","))

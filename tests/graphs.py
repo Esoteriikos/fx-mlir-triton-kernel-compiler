@@ -121,6 +121,19 @@ def views() -> Graph:
     return b.graph(b.op("permute", "permute", r, dims=(1, 0)), one)
 
 
+def slices() -> Graph:
+    b = Builder()
+    x = b.input("x", 6, 8)
+
+    def cut(v, starts, steps, *shape):
+        return b.op("slice", "slice", v, starts=starts, steps=steps, shape=shape)
+
+    even, odd = cut(x, (0, 0), (1, 2), 6, 4), cut(x, (0, 1), (1, 2), 6, 4)
+    corner = cut(b.op("permute", "permute", x, dims=(1, 0)), (3, 2), (1, 3), 5, 2)
+    row = b.op("reshape", "reshape", cut(x, (4, 0), (1, 1), 1, 8), shape=(8,))
+    return b.graph(b.ew("mul", even, odd), b.reduce("sum", corner, 1), b.ew("exp", row), odd)
+
+
 def tiled_matmuls() -> Graph:
     """Products larger than one tile, with permuted, batched and repeated operands."""
     b = Builder()
@@ -173,6 +186,7 @@ GRAPHS = {
     "reductions": reductions,
     "matmuls": matmuls,
     "views": views,
+    "slices": slices,
     "tiled_matmuls": tiled_matmuls,
     "permuted_reads": permuted_reads,
     "long_axes": long_axes,

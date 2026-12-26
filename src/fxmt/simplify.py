@@ -64,7 +64,7 @@ def _identity_source(op: Op) -> Value | None:
         if op.name == "mul" and isinstance(b, Value) and _is_one(a):
             return b
         return None
-    if op.kind in ("reshape", "broadcast"):
+    if op.kind in ("reshape", "broadcast", "slice"):
         return first
     if op.name == "cast" and first.dtype == op.output.dtype:
         return first

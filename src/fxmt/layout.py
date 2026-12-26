@@ -1,7 +1,7 @@
 """Static strides for every value, so kernels can read permuted or expanded tensors in place.
 
-Strides are in elements. Model inputs, parameters and kernel outputs are contiguous. Permute
-and expand only change strides; a reshape is a view when the strides allow it, else a copy.
+Strides are in elements. Model inputs, parameters and kernel outputs are contiguous. Permute,
+expand and slice only change strides; a reshape is a view when the strides allow it, else a copy.
 """
 
 from __future__ import annotations
@@ -79,11 +79,13 @@ def assign_strides(fused: FusedGraph) -> tuple[dict[str, Strides], set[str]]:
     copies: set[str] = set()
     for region in fused.regions:
         op = region.ops[0]
-        if region.kind in ("permute", "broadcast", "reshape"):
+        if region.kind in ("permute", "broadcast", "reshape", "slice"):
             src = op.tensor_inputs[0]
             own = strides[src.name]
             if region.kind == "permute":
                 result = tuple(own[d] for d in op.attrs["dims"])
+            elif region.kind == "slice":  # the host moves the pointer to the first element
+                result = tuple(s * step for s, step in zip(own, op.attrs["steps"], strict=True))
             elif region.kind == "broadcast":
                 result = expand_strides(src.shape, own, op.output.shape)
             else:

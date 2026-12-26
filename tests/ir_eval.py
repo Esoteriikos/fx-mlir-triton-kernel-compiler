@@ -67,6 +67,9 @@ def eval_op(op: Op, env: dict[str, torch.Tensor]) -> torch.Tensor:
         return tensors[0].reshape(op.attrs["shape"])
     if op.kind == "permute":
         return tensors[0].permute(*op.attrs["dims"])
+    if op.kind == "slice":
+        cuts = zip(op.attrs["starts"], op.attrs["steps"], op.attrs["shape"], strict=True)
+        return tensors[0][tuple(slice(i, i + n * step, step) for i, step, n in cuts)]
     if op.kind == "constant":
         dtype = torch_dtype(op.output.dtype)
         return torch.full(op.output.shape, op.attrs["value"], dtype=dtype)

@@ -364,6 +364,16 @@ class _Function:
         )
         return [t]
 
+    def _slice(self) -> list[str]:
+        op = self.region.ops[0]
+        src, t = op.tensor_inputs[0], self.tmp()
+        starts, sizes, steps = (list(op.attrs[k]) for k in ("starts", "shape", "steps"))
+        self.add(
+            f"{t} = tensor.extract_slice %{src.name}{starts} {sizes} {steps} : "
+            f"{_type(src)} to {_type(op.output)}"
+        )
+        return [t]
+
     def _constant(self) -> list[str]:
         op = self.region.ops[0]
         return [self.filled(op.output.shape, op.output.dtype, op.attrs["value"])]
