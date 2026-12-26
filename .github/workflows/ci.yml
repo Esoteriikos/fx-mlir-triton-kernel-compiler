@@ -6,19 +6,35 @@ on:
   pull_request:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uvx ruff@$(grep -A1 '^name = "ruff"' uv.lock | grep -oP '(?<=version = ")[^"]+') check .
+      - run: uvx ruff@$(grep -A1 '^name = "ruff"' uv.lock | grep -oP '(?<=version = ")[^"]+') format --check .
+
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: pipeline
+            tests: --ignore=tests/test_triton_compile.py
+          - name: triton-compile
+            tests: tests/test_triton_compile.py
+    name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - name: Install mlir-opt
+        if: matrix.name == 'pipeline'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq mlir-18-tools
           echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
       - run: uv sync --frozen
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest -q
+      - run: uv run --no-sync pytest -q --durations=10 ${{ matrix.tests }}
