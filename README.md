@@ -46,8 +46,8 @@ To compile your own module:
 import torch
 from fxmt.runtime import compile_module
 
-compiled = compile_module(model)        # any nn.Module built from supported ops
-y = compiled(x.cuda())                  # compiles on the first call for each input shape
+compiled = compile_module(model)  # any nn.Module built from supported ops
+y = compiled(x.cuda())  # compiles on the first call for each input shape
 ```
 
 ## Results
