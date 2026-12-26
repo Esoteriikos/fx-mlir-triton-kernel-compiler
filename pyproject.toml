@@ -1,0 +1,47 @@
+[project]
+name = "fxmt"
+version = "0.1.0"
+description = "Lower PyTorch FX graphs through MLIR into fused Triton kernels, with parity checks against eager"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+dependencies = [
+    "torch>=2.6",
+    "numpy>=2.0",
+    "triton>=3.1; sys_platform == 'linux'",
+]
+
+[project.scripts]
+fxmt = "fxmt.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fxmt"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: needs a CUDA device; skipped when torch.cuda.is_available() is false",
+    "mlir: needs mlir-opt on PATH; skipped when absent",
+    "inductor: needs a working torch.compile inductor backend; skipped when absent",
+]
