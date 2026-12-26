@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 
 import torch
@@ -15,28 +14,29 @@ def compile_with_inductor(
 ) -> tuple[Callable[..., object], Plan]:
     """Compile and run once; return the compiled callable and inductor's plan.
 
-    The plan comes from inductor's scheduler after its fusion pass, on the device the inputs
-    are on. Inductor records it only while its metrics logger is at INFO. The graph cache is
-    off because a cache hit skips scheduling and records nothing.
+    The plan is read by a scheduler hook that runs right after inductor's fusion pass, while
+    buffer sizes are still available. The graph cache is off because a cache hit skips
+    scheduling. A model that inductor splits into several graphs contributes all of them.
     """
-    from torch._inductor import config, metrics
-    from torch._inductor.compile_fx import inductor_metrics_log
+    from torch._inductor import config
     from torch._inductor.scheduler import NopKernelSchedulerNode
 
+    launches: list[tuple[int, int]] = []  # bytes read, bytes written
+
+    def record(nodes: list) -> list:
+        for node in nodes:
+            if not isinstance(node, NopKernelSchedulerNode):
+                read = node.get_read_write_buffers_sizes_impl(True, False)
+                written = node.get_read_write_buffers_sizes_impl(False, True)
+                launches.append((read, written))
+        return nodes
+
     torch._dynamo.reset()
-    metrics.reset()
-    level = inductor_metrics_log.level
-    inductor_metrics_log.setLevel(logging.INFO)
-    try:
-        with config.patch(fx_graph_cache=False), torch.no_grad():
-            compiled = torch.compile(model, backend="inductor")
-            compiled(*inputs)
-    finally:
-        inductor_metrics_log.setLevel(level)
-    if not metrics.nodes_num_elem:
-        raise RuntimeError("inductor recorded no plan for this model")
-    launched = [n for n, _ in metrics.nodes_num_elem if not isinstance(n, NopKernelSchedulerNode)]
-    read = sum(n.get_read_write_buffers_sizes_impl(True, False) for n in launched)
-    written = sum(n.get_read_write_buffers_sizes_impl(False, True) for n in launched)
-    metrics.reset()  # the recorded nodes keep the whole graph alive
-    return compiled, Plan(len(launched), 0, read, written)
+    with config.patch(fx_graph_cache=False, _post_fusion_custom_pass=record), torch.no_grad():
+        compiled = torch.compile(model, backend="inductor")
+        compiled(*inputs)
+    if not launches:
+        raise RuntimeError("inductor scheduled no kernels for this model")
+    return compiled, Plan(
+        len(launches), 0, sum(r for r, _ in launches), sum(w for _, w in launches)
+    )
