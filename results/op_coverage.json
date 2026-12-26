@@ -1,0 +1,240 @@
+{
+  "command": "uv run python scripts/op_coverage.py",
+  "torch": "2.16.0",
+  "compiled": 35,
+  "total": 58,
+  "modules": {
+    "nn.Linear": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.Bilinear": {
+      "compiled": true,
+      "kernels": 3
+    },
+    "nn.LayerNorm": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.RMSNorm": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.GroupNorm": {
+      "compiled": false,
+      "reason": "native_group_norm: no rule for aten::native_group_norm"
+    },
+    "nn.InstanceNorm1d": {
+      "compiled": false,
+      "reason": "_native_batch_norm_legit: no rule for aten::_native_batch_norm_legit.no_stats"
+    },
+    "nn.BatchNorm1d": {
+      "compiled": false,
+      "reason": "_native_batch_norm_legit_no_training: no rule for aten::_native_batch_norm_legit_no_training"
+    },
+    "nn.Dropout": {
+      "compiled": true,
+      "kernels": 0
+    },
+    "nn.PReLU": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.MultiheadAttention": {
+      "compiled": false,
+      "reason": "select: no rule for aten::select.int"
+    },
+    "nn.TransformerEncoderLayer": {
+      "compiled": false,
+      "reason": "select: no rule for aten::select.int"
+    },
+    "nn.Embedding": {
+      "compiled": false,
+      "reason": "embedding: no rule for aten::embedding"
+    },
+    "nn.Conv1d": {
+      "compiled": false,
+      "reason": "convolution: no rule for aten::convolution"
+    },
+    "nn.Conv2d": {
+      "compiled": false,
+      "reason": "convolution: no rule for aten::convolution"
+    },
+    "nn.AvgPool2d": {
+      "compiled": false,
+      "reason": "avg_pool2d: no rule for aten::avg_pool2d"
+    },
+    "nn.MaxPool2d": {
+      "compiled": false,
+      "reason": "max_pool2d_with_indices: no rule for aten::max_pool2d_with_indices"
+    },
+    "nn.AdaptiveAvgPool2d(1)": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.LSTM": {
+      "compiled": false,
+      "reason": "slice_1: no rule for aten::slice.Tensor"
+    },
+    "nn.GRU": {
+      "compiled": false,
+      "reason": "slice_1: no rule for aten::slice.Tensor"
+    },
+    "nn.CosineSimilarity": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.MSELoss": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.L1Loss": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.SmoothL1Loss": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.BCEWithLogitsLoss": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "nn.KLDivLoss": {
+      "compiled": false,
+      "reason": "isnan: no rule for aten::isnan"
+    },
+    "nn.CrossEntropyLoss": {
+      "compiled": false,
+      "reason": "gather: no rule for aten::gather"
+    },
+    "F.scaled_dot_product_attention": {
+      "compiled": false,
+      "reason": "any_1: no rule for aten::any.dim"
+    },
+    "F.normalize": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "torch.logsumexp": {
+      "compiled": true,
+      "kernels": 2
+    },
+    "torch.var": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "torch.std": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "torch.norm": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "torch.cumsum": {
+      "compiled": false,
+      "reason": "cumsum: no rule for aten::cumsum"
+    },
+    "torch.sort": {
+      "compiled": false,
+      "reason": "sort: no rule for aten::sort"
+    },
+    "torch.argmax": {
+      "compiled": false,
+      "reason": "argmax: no rule for aten::argmax"
+    },
+    "torch.cat": {
+      "compiled": false,
+      "reason": "cat: no rule for aten::cat"
+    },
+    "torch.einsum": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "torch.tril": {
+      "compiled": false,
+      "reason": "arange: no rule for aten::arange.start_step"
+    },
+    "indexing": {
+      "compiled": false,
+      "reason": "slice_1: no rule for aten::slice.Tensor"
+    },
+    "F.relu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.gelu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.silu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.elu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.selu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.celu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.leaky_relu": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.relu6": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.hardtanh": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.hardswish": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.hardsigmoid": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.mish": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.softplus": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.softsign": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.tanhshrink": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.softshrink": {
+      "compiled": false,
+      "reason": "isnan: no rule for aten::isnan"
+    },
+    "F.logsigmoid": {
+      "compiled": true,
+      "kernels": 1
+    },
+    "F.glu": {
+      "compiled": false,
+      "reason": "slice_1: no rule for aten::slice.Tensor"
+    },
+    "F.softmin": {
+      "compiled": true,
+      "kernels": 1
+    }
+  }
+}
