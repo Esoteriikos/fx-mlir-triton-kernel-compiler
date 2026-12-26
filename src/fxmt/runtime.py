@@ -1,0 +1,95 @@
+"""Compile a PyTorch module to Triton kernels and run them on CUDA tensors."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import os
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from types import ModuleType
+
+import torch
+
+from .frontend import capture
+from .fusion import DEFAULT_RULES, Rule, fuse
+from .ir import FusedGraph
+from .triton_backend import Program, generate
+
+
+def cache_dir() -> Path:
+    root = os.environ.get("FXMT_CACHE")
+    return Path(root) if root else Path.home() / ".cache" / "fxmt"
+
+
+def load_program(program: Program) -> ModuleType:
+    """Import generated source from a file named by its hash.
+
+    Triton reads a kernel's source through `inspect`, so the module must exist on disk. The
+    write goes through a temporary file so that two processes never see half a module.
+    """
+    digest = hashlib.sha256(program.source.encode()).hexdigest()[:16]
+    directory = cache_dir()
+    path = directory / f"fxmt_{digest}.py"
+    if not path.exists():
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(dir=directory, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(program.source)
+        os.replace(temporary, path)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@dataclass
+class Compiled:
+    """Kernels specialised to one set of input shapes and dtypes."""
+
+    fused: FusedGraph
+    program: Program
+    forward: Callable[..., tuple[torch.Tensor, ...]]
+    params: list[torch.Tensor]
+
+    def __call__(self, *inputs: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        with torch.no_grad():
+            return self.forward(*inputs, *self.params)
+
+
+class CompiledModule:
+    """Callable that compiles once per input signature and reuses the result.
+
+    Parameters are read at compile time by reference, so in-place updates are seen, while
+    replacing a parameter object needs a new `CompiledModule`.
+    """
+
+    def __init__(self, model: torch.nn.Module, rules: tuple[Rule, ...] = DEFAULT_RULES) -> None:
+        self.model = model
+        self.rules = rules
+        self.cache: dict[tuple, Compiled] = {}
+
+    def specialise(self, *inputs: torch.Tensor) -> Compiled:
+        key = tuple((tuple(x.shape), x.dtype, x.device) for x in inputs)
+        if key not in self.cache:
+            fused = fuse(capture(self.model, inputs), self.rules)
+            program = generate(fused)
+            device = inputs[0].device
+            params = [fused.graph.params[v.name].to(device) for v in fused.graph.param_values]
+            self.cache[key] = Compiled(fused, program, load_program(program).forward, params)
+        return self.cache[key]
+
+    def __call__(self, *inputs: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, ...]:
+        for x in inputs:
+            if x.device.type != "cuda":
+                raise ValueError(f"inputs must be on a CUDA device, got {x.device}")
+        outputs = self.specialise(*inputs)(*inputs)
+        return outputs[0] if len(outputs) == 1 else outputs
+
+
+def compile_module(
+    model: torch.nn.Module, rules: tuple[Rule, ...] = DEFAULT_RULES
+) -> CompiledModule:
+    return CompiledModule(model, rules)

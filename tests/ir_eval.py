@@ -61,7 +61,7 @@ def eval_op(op: Op, env: dict[str, torch.Tensor]) -> torch.Tensor:
     if op.kind == "matmul":
         return torch.matmul(tensors[0], tensors[1])
     if op.kind == "reshape":
-        return tensors[0].reshape(*op.attrs["shape"])
+        return tensors[0].reshape(op.attrs["shape"])
     if op.kind == "permute":
         return tensors[0].permute(*op.attrs["dims"])
     if op.kind == "constant":

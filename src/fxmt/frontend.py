@@ -292,6 +292,18 @@ def _h_reciprocal(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Op
     return self.elementwise("div", [Scalar(1.0), x], node.name, shape, dtype)
 
 
+def _h_not(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    x = self.tensor(node.args[0])
+    if x.dtype != "bool":
+        raise UnsupportedOp(f"{node.name}: bitwise not on {x.dtype}")
+    return self.elementwise("eq", [x, Scalar(False)], node.name, shape, dtype)
+
+
+def _h_masked_fill(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
+    x, mask, value = self.tensor(node.args[0]), self.tensor(node.args[1]), node.args[2]
+    return self.elementwise("where", [mask, self.operand(value), x], node.name, shape, dtype)
+
+
 def _h_square(self: _Normaliser, node: Node, shape: Shape, dtype: str) -> Operand:
     x = self.tensor(node.args[0])
     return self.elementwise("mul", [x, x], node.name, shape, dtype)
@@ -505,6 +517,9 @@ _HANDLERS: dict[str, Callable[[_Normaliser, Node, Shape, str], Operand]] = {
     "aten.clamp_min": _h_clamp_min,
     "aten.clamp_max": _h_clamp_max,
     "aten.where": _h_where,
+    "aten.masked_fill": _h_masked_fill,
+    "aten.bitwise_not": _h_not,
+    "aten.logical_not": _h_not,
     "prims.where": _h_where,
     # aliases and casts
     "aten.clone": _h_alias,
