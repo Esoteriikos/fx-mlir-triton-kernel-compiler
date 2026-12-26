@@ -7,6 +7,7 @@ errors name the op and say what was expected.
 from __future__ import annotations
 
 from .ir import FusedGraph, Graph, Region, infer_shape_dtype
+from .regions import NotOneKernel, form_of
 
 
 class VerifyError(Exception):
@@ -85,30 +86,20 @@ def verify_fused(fg: FusedGraph) -> None:
                 f"region {r.name}: outputs {sorted(v.name for v in r.outputs)} "
                 f"but values crossing out are {sorted(crossing_out)}"
             )
-        _verify_region_shape(r)
+        _verify_form(r)
         available |= produced
 
 
-def _verify_region_shape(r: Region) -> None:
-    if r.kind == "pointwise":
-        for op in r.ops:
-            if op.kind != "elementwise":
-                raise VerifyError(f"region {r.name}: {op.kind} op in a pointwise region")
-            if op.output.shape != r.iter_shape:
-                raise VerifyError(f"region {r.name}: {op} has shape != iter shape {r.iter_shape}")
-    elif r.kind == "reduction":
-        reds = [op for op in r.ops if op.kind == "reduction"]
-        if len(reds) != 1:
-            raise VerifyError(f"region {r.name}: {len(reds)} reductions, expected 1")
-        if reds[0] is not r.ops[-1]:
-            raise VerifyError(f"region {r.name}: the reduction must be the last op")
-        for op in r.ops[:-1]:
-            if op.kind != "elementwise":
-                raise VerifyError(f"region {r.name}: {op.kind} op in a reduction prologue")
-            if op.output.shape != r.iter_shape:
-                raise VerifyError(f"region {r.name}: prologue {op} shape != {r.iter_shape}")
-        if reds[0].tensor_inputs[0].shape != r.iter_shape:
-            raise VerifyError(f"region {r.name}: reduction input shape != iter shape")
-    else:
-        if len(r.ops) != 1 or r.ops[0].kind != r.kind:
-            raise VerifyError(f"region {r.name}: kind {r.kind} must hold exactly one {r.kind} op")
+def _verify_form(r: Region) -> None:
+    try:
+        form = form_of(r.ops)
+    except NotOneKernel as e:
+        raise VerifyError(f"region {r.name}: {e}") from e
+    if (r.kind, r.iter_shape, r.axes) != (form.kind, form.iter_shape, form.axes):
+        raise VerifyError(
+            f"region {r.name}: is {r.kind} over {r.iter_shape} axes {r.axes}, "
+            f"its ops are {form.kind} over {form.iter_shape} axes {form.axes}"
+        )
+    for v in r.outputs:
+        if not form.can_store(v):
+            raise VerifyError(f"region {r.name}: cannot store {v} from this kernel")

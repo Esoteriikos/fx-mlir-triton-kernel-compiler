@@ -14,9 +14,10 @@ from types import ModuleType
 import torch
 
 from .frontend import capture
-from .fusion import DEFAULT_RULES, Rule, fuse
+from .fusion import ALL_RULES, fuse
 from .ir import FusedGraph
-from .triton_backend import Program, generate
+from .lower import lower
+from .triton_backend import MAX_ROW, Program
 
 
 def cache_dir() -> Path:
@@ -66,16 +67,19 @@ class CompiledModule:
     replacing a parameter object needs a new `CompiledModule`.
     """
 
-    def __init__(self, model: torch.nn.Module, rules: tuple[Rule, ...] = DEFAULT_RULES) -> None:
+    def __init__(
+        self, model: torch.nn.Module, rules: tuple[str, ...] = ALL_RULES, max_row: int = MAX_ROW
+    ) -> None:
         self.model = model
         self.rules = rules
+        self.max_row = max_row
         self.cache: dict[tuple, Compiled] = {}
 
     def specialise(self, *inputs: torch.Tensor) -> Compiled:
         key = tuple((tuple(x.shape), x.dtype, x.device) for x in inputs)
         if key not in self.cache:
-            fused = fuse(capture(self.model, inputs), self.rules)
-            program = generate(fused)
+            lowered = lower(fuse(capture(self.model, inputs), self.rules), self.max_row)
+            fused, program = lowered.fused, lowered.program
             device = inputs[0].device
             params = [fused.graph.params[v.name].to(device) for v in fused.graph.param_values]
             self.cache[key] = Compiled(fused, program, load_program(program).forward, params)
@@ -90,17 +94,18 @@ class CompiledModule:
 
 
 def compile_module(
-    model: torch.nn.Module, rules: tuple[Rule, ...] = DEFAULT_RULES
+    model: torch.nn.Module, rules: tuple[str, ...] = ALL_RULES, max_row: int = MAX_ROW
 ) -> CompiledModule:
-    return CompiledModule(model, rules)
+    return CompiledModule(model, rules, max_row)
 
 
 def compare_with_eager(
     model: torch.nn.Module,
     inputs: tuple[torch.Tensor, ...],
-    rules: tuple[Rule, ...],
+    rules: tuple[str, ...],
     rtol: float,
     atol: float,
+    max_row: int = MAX_ROW,
 ) -> dict[str, float | int | bool]:
     """Run eager and the generated kernels on CUDA and report the largest differences.
 
@@ -112,7 +117,7 @@ def compare_with_eager(
     with torch.no_grad():
         want = model(*inputs)
     want = want if isinstance(want, tuple) else (want,)
-    compiled = CompiledModule(model, rules)
+    compiled = CompiledModule(model, rules, max_row)
     got = compiled.specialise(*inputs)(*inputs)
     abs_error = rel_error = 0.0
     close = True

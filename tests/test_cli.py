@@ -17,7 +17,7 @@ def test_compile_prints_each_stage_and_writes_files(tmp_path, capsys):
     out = capsys.readouterr().out
     for part in ("== captured IR ==", "== regions ==", "== MLIR ==", "linalg.matmul"):
         assert part in out
-    assert "kernels: 4 (one per op: 9)" in out
+    assert "kernels: 2 (one per op: 9)" in out
     assert "@triton.jit" in (tmp_path / "mlp.py").read_text()
     assert (tmp_path / "mlp.mlir").read_text().startswith("module {")
 

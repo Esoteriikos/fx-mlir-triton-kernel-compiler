@@ -131,6 +131,7 @@ class _Function:
         self.region = region
         self.lines: list[str] = []
         self.count = 0
+        self.renamed: dict[str, str] = {}
 
     def tmp(self) -> str:
         self.count += 1
@@ -140,7 +141,11 @@ class _Function:
         self.lines.append(line)
 
     def emit(self) -> str:
-        results = getattr(self, f"_{self.region.kind}")()
+        several = len(self.region.outputs) > 1 or self.region.kind in ("row", "matmul")
+        if several and self.region.kind != "pointwise" and len(self.region.ops) > 1:
+            results = self._sequence()
+        else:
+            results = getattr(self, f"_{self.region.kind}")()
         outs = self.region.outputs
         args = ", ".join(f"%{v.name}: {_type(v)}" for v in self.region.inputs)
         types = ", ".join(_type(v) for v in outs)
@@ -207,6 +212,23 @@ class _Function:
         return t
 
     # -- region kinds -------------------------------------------------------------------
+    def _sequence(self) -> list[str]:
+        """One linalg op per IR op. The function boundary marks what a kernel must cover."""
+        region, names = self.region, {}
+        for op in region.ops:
+            kind = "pointwise" if op.kind == "elementwise" else op.kind
+            shape = op.tensor_inputs[0].shape if op.kind == "reduction" else op.output.shape
+            inputs = list(dict.fromkeys(op.tensor_inputs))
+            self.region = Region("", kind, [op], inputs, [op.output], shape)
+            self.renamed = names
+            (names[op.output.name],) = getattr(self, f"_{kind}")()
+        self.region = region
+        return [names[v.name] for v in region.outputs]
+
+    def ref(self, v: Value) -> str:
+        """The SSA name of a value: a function argument or the result of an earlier op."""
+        return self.renamed.get(v.name, f"%{v.name}")
+
     def _pointwise(self) -> list[str]:
         r = self.region
         shape = r.iter_shape
@@ -220,7 +242,7 @@ class _Function:
         return self.generic(
             [_operand_map(v.shape, shape) for v in r.inputs] + [identity] * len(outs),
             ["parallel"] * rank,
-            [(f"%{v.name}", v.shape, v.dtype) for v in r.inputs],
+            [(self.ref(v), v.shape, v.dtype) for v in r.inputs],
             outs,
             in_args + [self.tmp() for _ in outs],
             scalars.lines,
@@ -246,7 +268,7 @@ class _Function:
         (result,) = self.generic(
             [_operand_map(v.shape, shape) for v in r.inputs] + [_affine_map(rank, kept)],
             ["reduction" if i in dims else "parallel" for i in range(rank)],
-            [(f"%{v.name}", v.shape, v.dtype) for v in r.inputs],
+            [(self.ref(v), v.shape, v.dtype) for v in r.inputs],
             [(init, flat, dtype)],
             [*in_args, acc],
             scalars.lines,
@@ -281,7 +303,7 @@ class _Function:
         named = {2: "linalg.matmul", 3: "linalg.batch_matmul"}.get(len(out.shape))
         if named and len(a.shape) == len(b.shape) and a.shape[:-2] == b.shape[:-2]:
             t = self.tmp()
-            ins = f"ins(%{a.name}, %{b.name} : {_type(a)}, {_type(b)})"
+            ins = f"ins({self.ref(a)}, {self.ref(b)} : {_type(a)}, {_type(b)})"
             self.add(f"{t} = {named} {ins} outs({init} : {_type(out)}) -> {_type(out)}")
             return [t]
         # Loops: batch axes, then m, n, k. Batch axes broadcast like elementwise operands.
@@ -305,7 +327,7 @@ class _Function:
                 _affine_map(rank, [*(f"d{i}" for i in range(len(batch))), m, n]),
             ],
             ["parallel"] * (rank - 1) + ["reduction"],
-            [(f"%{v.name}", v.shape, v.dtype) for v in (a, b)],
+            [(self.ref(v), v.shape, v.dtype) for v in (a, b)],
             [(init, out.shape, out.dtype)],
             [x, y, acc],
             scalars.lines,
@@ -452,14 +474,20 @@ def find_mlir_opt() -> str | None:
     return None
 
 
-def validate(text: str, mlir_opt: str | Path) -> None:
-    """Parse and verify `text` with `mlir-opt`; raise with its message if it is rejected."""
+def _run(text: str, mlir_opt: str | Path, *flags: str) -> str:
     done = subprocess.run(
-        [str(mlir_opt), "--verify-each", "-o", "-", "-"],
-        input=text,
-        capture_output=True,
-        text=True,
-        timeout=60,
+        [str(mlir_opt), *flags, "-"], input=text, capture_output=True, text=True, timeout=60
     )
     if done.returncode != 0:
         raise MlirError(done.stderr.strip())
+    return done.stdout
+
+
+def validate(text: str, mlir_opt: str | Path) -> None:
+    """Parse and verify `text` with `mlir-opt`; raise with its message if it is rejected."""
+    _run(text, mlir_opt)
+
+
+def canonicalise(text: str, mlir_opt: str | Path) -> str:
+    """Verify `text` and run MLIR's canonicaliser and common subexpression elimination."""
+    return _run(text, mlir_opt, "--canonicalize", "--cse")

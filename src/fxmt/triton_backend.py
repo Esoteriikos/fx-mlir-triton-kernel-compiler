@@ -12,8 +12,11 @@ from dataclasses import dataclass
 
 from .ir import FusedGraph, Op, Region, Scalar, Shape, Value
 from .layout import Strides, assign_strides, collapse, contiguous, expand_strides
+from .regions import form_of
 
-MAX_BLOCK = 1024  # elements a program holds at once in pointwise and reduction kernels
+MAX_BLOCK = 1024  # elements a program holds at once, unless a longer row fits in one piece
+MAX_ROW = 4096  # longest row a program holds whole; longer rows are read once per pass
+WIDE_BLOCK = 2048  # blocks from this size on are spread over eight warps instead of four
 MIN_TILE, MAX_TILE = 16, 64  # tl.dot needs at least 16 per side
 
 _TL_TYPES = {
@@ -102,6 +105,8 @@ class Kernel:
     function: str
     grid: int
     pointer_types: tuple[str, ...]  # Triton signature entries such as "*fp32"
+    warps: int = 4
+    passes: int = 1  # times each program walks its rows
 
 
 @dataclass(frozen=True)
@@ -119,7 +124,8 @@ def next_power_of_two(n: int) -> int:
     return 1 << max(n - 1, 0).bit_length()
 
 
-def generate(fused: FusedGraph) -> Program:
+def generate(fused: FusedGraph, max_row: int = MAX_ROW) -> Program:
+    """Generate the module for `fused`. Rows longer than `max_row` are processed in passes."""
     strides, copies = assign_strides(fused)
     functions: dict[tuple[str, str], str] = {}
     kernels: list[Kernel] = []
@@ -132,13 +138,16 @@ def generate(fused: FusedGraph) -> Program:
                     raise CodegenError(f"region {r.name}: dtype {v.dtype} is not supported")
             for v in r.outputs:
                 steps.append(f"v_{v.name} = {_allocate(v)}")
-            grid, params, body = _WRITERS[r.kind](r, strides)
-            if grid:
-                name = functions.setdefault((params, body), f"kernel_{len(functions)}")
+            written = _WRITERS[r.kind](r, strides, max_row)
+            if written.grid:
+                key = (_parameters(r), "\n".join("    " + line for line in written.lines))
+                name = functions.setdefault(key, f"kernel_{len(functions)}")
                 args = ", ".join(f"v_{v.name}" for v in r.inputs + r.outputs)
-                steps.append(f"{name}[({grid},)]({args})")
+                steps.append(f"{name}[({written.grid},)]({args}, num_warps={written.warps})")
                 pointers = tuple(_POINTERS[v.dtype] for v in r.inputs + r.outputs)
-                kernels.append(Kernel(r.name, name, grid, pointers))
+                kernels.append(
+                    Kernel(r.name, name, written.grid, pointers, written.warps, written.passes)
+                )
         else:
             steps.append(_view_step(r))
         steps += [f"del v_{name}" for name in last_use.get(i, [])]
@@ -222,6 +231,13 @@ def _program_index(elements: int) -> str:
     return "tl.program_id(0).to(tl.int64)" if wide else "tl.program_id(0)"
 
 
+def _pointer(arg: str, base: str, rows: str, columns: str) -> str:
+    """A two-axis pointer. Axes the operand does not move along are left out."""
+    parts = [arg, base, f"({rows})[:, None]" if rows else ""]
+    parts.append(f"({columns})[None, :]" if columns else "")
+    return " + ".join(x for x in parts if x)
+
+
 # -- scalar code ------------------------------------------------------------------------
 def _literal(value: float | int | bool, dtype: str) -> str:
     if dtype == "bool":
@@ -232,75 +248,66 @@ def _literal(value: float | int | bool, dtype: str) -> str:
     return repr(value) if math.isfinite(value) else f'float("{value}")'
 
 
-class _Body:
-    """Kernel statements for a region's elementwise ops. Half types are computed in float32."""
+def _expression(op: Op, names: dict[Value, str]) -> str:
+    """Triton source for one elementwise op. Half types are held in float32."""
 
-    def __init__(self) -> None:
-        self.lines: list[str] = []
-        self.names: dict[str, str] = {}
+    def operand(x: Value | Scalar, dtype: str) -> str:
+        return _literal(x.value, dtype) if isinstance(x, Scalar) else names[x]
 
-    def load(self, v: Value, arg: str, offset: str, mask: str) -> None:
-        name = self.new(v)
-        text = f"tl.load({arg} + {offset}, mask={mask}, other=0)" if offset else f"tl.load({arg})"
-        self.lines.append(f"{name} = {text}{'.to(tl.float32)' if v.dtype in _HALF else ''}")
+    source = op.tensor_inputs[0]
+    if op.name == "cast":
+        return _cast(names[source], source.dtype, op.output.dtype)
+    if op.name == "where":
+        a, b = (operand(x, op.output.dtype) for x in op.inputs[1:])
+        return f"tl.where({names[op.inputs[0]]}, {a}, {b})"
+    dtype = source.dtype
+    args = [operand(x, dtype) for x in op.inputs]
+    if op.name in _COMPARE_EXPR:
+        return f"{args[0]} {_COMPARE_EXPR[op.name]} {args[1]}"
+    table = _FLOAT_EXPR if dtype in _FLOATS else _INT_EXPR
+    if op.name not in table or dtype == "bool":
+        raise CodegenError(f"no Triton expression for {op.name} on {dtype}")
+    if op.name == "pow":  # libdevice needs two tensors of the same shape
+        args = [
+            f"tl.full({names[source]}.shape, {a}, tl.float32)" if isinstance(x, Scalar) else a
+            for a, x in zip(args, op.inputs, strict=True)
+        ]
+    return table[op.name].format(*args)
 
-    def new(self, v: Value) -> str:
-        self.names[v.name] = f"x{len(self.names)}"
-        return self.names[v.name]
 
-    def emit(self, op: Op) -> None:
-        expr = self.expression(op)
-        self.lines.append(f"{self.new(op.output)} = {expr}")
+def _cast(x: str, src: str, dst: str) -> str:
+    if dst == "bool":
+        return f"{x} != 0"
+    if src == "bool":
+        x = f"tl.where({x}, 1, 0)"
+    text = f"{x}.to({_TL_TYPES[dst]})"
+    return f"{text}.to(tl.float32)" if dst in _HALF else text
 
-    def operand(self, x: Value | Scalar, dtype: str) -> str:
-        return _literal(x.value, dtype) if isinstance(x, Scalar) else self.names[x.name]
 
-    def expression(self, op: Op) -> str:
-        source = op.tensor_inputs[0]
-        if op.name == "cast":
-            return self.cast(self.names[source.name], source.dtype, op.output.dtype)
-        if op.name == "where":
-            a, b = (self.operand(x, op.output.dtype) for x in op.inputs[1:])
-            return f"tl.where({self.names[op.inputs[0].name]}, {a}, {b})"
-        dtype = source.dtype
-        args = [self.operand(x, dtype) for x in op.inputs]
-        if op.name in _COMPARE_EXPR:
-            return f"{args[0]} {_COMPARE_EXPR[op.name]} {args[1]}"
-        table = _FLOAT_EXPR if dtype in _FLOATS else _INT_EXPR
-        if op.name not in table or dtype == "bool":
-            raise CodegenError(f"no Triton expression for {op.name} on {dtype}")
-        if op.name == "pow":  # libdevice needs two tensors of the same shape
-            like = self.names[source.name]
-            args = [
-                f"tl.full({like}.shape, {a}, tl.float32)" if isinstance(x, Scalar) else a
-                for a, x in zip(args, op.inputs, strict=True)
-            ]
-        return table[op.name].format(*args)
-
-    @staticmethod
-    def cast(x: str, src: str, dst: str) -> str:
-        if dst == "bool":
-            return f"{x} != 0"
-        if src == "bool":
-            x = f"tl.where({x}, 1, 0)"
-        text = f"{x}.to({_TL_TYPES[dst]})"
-        return f"{text}.to(tl.float32)" if dst in _HALF else text
+def _load(pointer: str, mask: str, dtype: str) -> str:
+    text = f"tl.load({pointer}, mask={mask}, other=0)" if mask else f"tl.load({pointer})"
+    return f"{text}.to(tl.float32)" if dtype in _HALF else text
 
 
 def _stored(name: str, dtype: str) -> str:
     return f"{name}.to({_TL_TYPES[dtype]})" if dtype in _HALF else name
 
 
-def _finish(inputs: list[Value], outputs: list[Value], lines: list[str]) -> tuple[str, str]:
-    params = [f"a{i}" for i in range(len(inputs))] + [f"o{i}" for i in range(len(outputs))]
-    return ", ".join(params), "\n".join("    " + line for line in lines)
+def _parameters(r: Region) -> str:
+    names = [f"a{i}" for i in range(len(r.inputs))] + [f"o{i}" for i in range(len(r.outputs))]
+    return ", ".join(names)
 
 
 # -- kernels ----------------------------------------------------------------------------
-Written = tuple[int, str, str]  # (grid size, parameter list, body); grid 0 means no launch
+@dataclass(frozen=True)
+class Written:
+    grid: int  # programs to launch; 0 means there is nothing to compute
+    lines: list[str]
+    warps: int = 4
+    passes: int = 1
 
 
-def _pointwise(r: Region, strides: dict[str, Strides]) -> Written:
+def _pointwise(r: Region, strides: dict[str, Strides], max_row: int) -> Written:
     """One flat loop over the output; stretched inputs are read with stride 0."""
     shape = r.iter_shape
     count = math.prod(shape)
@@ -308,83 +315,247 @@ def _pointwise(r: Region, strides: dict[str, Strides]) -> Written:
     dims, collapsed = collapse(shape, [*reads, contiguous(shape)])
     block = min(next_power_of_two(count), MAX_BLOCK)
     split, coords = _coordinates("c", "i", dims)
-    body = _Body()
-    for n, (v, own) in enumerate(zip(r.inputs, collapsed[:-1], strict=True)):
-        dense = own == contiguous(dims) and count > 1
-        body.load(v, f"a{n}", "i" if dense else _offset(coords, own), "mask")
-    for op in r.ops:
-        body.emit(op)
     lines = [
         f"i = {_program_index(count)} * {block} + tl.arange(0, {block})",
         f"mask = i < {count}",
         *split,
-        *body.lines,
     ]
+    names: dict[Value, str] = {}
+    for n, (v, own) in enumerate(zip(r.inputs, collapsed[:-1], strict=True)):
+        dense = own == contiguous(dims) and count > 1
+        offset = "i" if dense else _offset(coords, own)
+        names[v] = f"x{len(names)}"
+        pointer = f"a{n} + {offset}" if offset else f"a{n}"
+        lines.append(f"{names[v]} = {_load(pointer, 'mask' if offset else '', v.dtype)}")
+    for op in r.ops:
+        expression = _expression(op, names)
+        names[op.output] = f"x{len(names)}"
+        lines.append(f"{names[op.output]} = {expression}")
     for n, v in enumerate(r.outputs):
-        lines.append(f"tl.store(o{n} + i, {_stored(body.names[v.name], v.dtype)}, mask=mask)")
-    return -(-count // block), *_finish(r.inputs, r.outputs, lines)
+        lines.append(f"tl.store(o{n} + i, {_stored(names[v], v.dtype)}, mask=mask)")
+    return Written(-(-count // block), lines)
 
 
-def _reduction(r: Region, strides: dict[str, Strides]) -> Written:
-    """Each program holds a block of outputs and loops over the reduced elements in blocks."""
-    red = r.ops[-1]
-    shape, dtype = r.iter_shape, red.output.dtype
-    if dtype == "bool" or (red.name == "mean" and dtype not in _FLOATS):
-        raise CodegenError(f"region {r.name}: {red.name} on {dtype} is not supported")
-    reduced = {d % len(shape) for d in red.attrs["dims"]} if shape else set()
-    reads = [expand_strides(v.shape, strides[v.name], shape) for v in r.inputs]
+class _RowKernel:
+    """A kernel whose programs each hold a block of rows.
 
-    def axes(inside: bool) -> tuple[Shape, list[Strides]]:
-        picked = [i for i in range(len(shape)) if (i in reduced) is inside]
-        return collapse(
-            tuple(shape[i] for i in picked), [tuple(s[i] for i in picked) for s in reads]
+    If a row fits in `max_row`, the program loads it whole and evaluates the ops in order.
+    Otherwise it walks the row in blocks, once per level of dependent reductions: pass n
+    computes the reductions that need the results of n earlier ones, and evaluates again the
+    elementwise ops they read.
+    """
+
+    def __init__(self, r: Region, strides: dict[str, Strides], max_row: int) -> None:
+        self.r = r
+        self.rows = form_of(r.ops).rows
+        shape = r.iter_shape
+        reduced = set(r.axes)
+        self.kept_axes = [i for i in range(len(shape)) if i not in reduced]
+        self.reduced_axes = [i for i in range(len(shape)) if i in reduced]
+        self.row_count = math.prod(shape[i] for i in self.kept_axes)
+        self.columns = math.prod(shape[i] for i in self.reduced_axes)
+        self.whole = self.columns <= max_row
+        self.block = next_power_of_two(self.columns if self.whole else min(max_row, MAX_BLOCK))
+        self.row_block = min(next_power_of_two(self.row_count), max(MAX_BLOCK // self.block, 1))
+        self.names: dict[Value, str] = {}
+        self.row_names: dict[Value, str] = {}  # inputs as the row ops read them
+        self.count = 0
+        self.lines: list[str] = []
+        self._address(strides)
+
+    # -- addresses ----------------------------------------------------------------------
+    def _address(self, strides: dict[str, Strides]) -> None:
+        """Offsets of every input and full output, split into a row and a column part."""
+        shape = self.r.iter_shape
+        rank = len(shape)
+        inside = {op.output for op in self.r.ops}
+        accesses: dict[tuple[str, Value], Strides] = {}
+        for op in self.r.ops:
+            for v in op.tensor_inputs:
+                if v in inside:
+                    continue
+                if op.output.name in self.rows and op.kind != "reduction":
+                    accesses["row", v] = self._row_strides(v, strides[v.name], op.output.shape)
+                else:
+                    accesses["full", v] = expand_strides(v.shape, strides[v.name], shape)
+        accesses.update(
+            {("out", v): contiguous(shape) for v in self.r.outputs if v.name not in self.rows}
         )
 
-    (out_dims, out_steps), (red_dims, red_steps) = axes(False), axes(True)
-    outputs, elements = math.prod(out_dims), math.prod(red_dims)
-    red_block = min(next_power_of_two(elements), MAX_BLOCK)
-    out_block = min(next_power_of_two(outputs), MAX_BLOCK // red_block)
-    out_split, out_coords = _coordinates("c", "i", out_dims)
-    red_split, red_coords = _coordinates("d", "j", red_dims)
+        def part(axes: list[int]) -> tuple[Shape, list[Strides]]:
+            return collapse(
+                tuple(shape[i] for i in axes),
+                [tuple(own[i] for i in axes) for own in accesses.values()],
+            )
 
-    body = _Body()
-    bases = []
-    for n, v in enumerate(r.inputs):
-        base, inner = _offset(out_coords, out_steps[n]), _offset(red_coords, red_steps[n])
-        if base:
-            bases.append(f"p{n} = ({base})[:, None]")
-        inner = f"({inner})[None, :]" if inner else ""
-        offset = " + ".join(x for x in (f"p{n}" if base else "", inner) if x)
-        body.load(v, f"a{n}", offset, "mask")
-    for op in r.ops[:-1]:
-        body.emit(op)
+        assert all(len(own) == rank for own in accesses.values())
+        (row_dims, row_steps), (col_dims, col_steps) = (
+            part(self.kept_axes),
+            part(self.reduced_axes),
+        )
+        self.row_split, row_coords = _coordinates("c", "i", row_dims)
+        self.col_split, col_coords = _coordinates("d", "j", col_dims)
+        self.offsets = {
+            key: (_offset(row_coords, a), _offset(col_coords, b))
+            for key, a, b in zip(accesses, row_steps, col_steps, strict=True)
+        }
 
-    is_float = dtype in _FLOATS
-    acc_type = "tl.float32" if is_float else _TL_TYPES[dtype]
-    neutral = _literal(_neutral(red.name, dtype), dtype)
-    source = body.names[red.tensor_inputs[0].name]
-    masked = f"tl.where(mask, {source}, {neutral})"
-    if red.name in ("sum", "mean"):
-        update = f"acc += tl.sum({masked}, axis=1)"
-    else:
-        fn = "maximum" if red.name == "max" else "minimum"
-        nan = f", {_NAN}" if is_float else ""
-        update = f"acc = tl.{fn}(acc, tl.reduce({masked}, 1, _{fn}){nan})"
-    total = outputs * max(elements, 1)
-    lines = [
-        f"i = {_program_index(total)} * {out_block} + tl.arange(0, {out_block})",
-        *out_split,
-        *bases,
-        f"acc = tl.full([{out_block}], {neutral}, {acc_type})",
-        f"for start in range(0, {elements}, {red_block}):",
-        f"    j = start + tl.arange(0, {red_block})",
-        f"    mask = (i < {outputs})[:, None] & (j < {elements})[None, :]",
-        *("    " + line for line in [*red_split, *body.lines, update]),
-    ]
-    if red.name == "mean":
-        lines.append(f"acc = acc / {float(elements)}")
-    lines.append(f"tl.store(o0 + i, {_stored('acc', dtype)}, mask=i < {outputs})")
-    return -(-outputs // out_block), *_finish(r.inputs, r.outputs, lines)
+    def _row_strides(self, v: Value, own: Strides, target: Shape) -> Strides:
+        """Strides over the full shape for an input read once per row."""
+        result = [0] * len(self.r.iter_shape)
+        expanded = expand_strides(v.shape, own, target)
+        kept_only = len(target) != len(result)
+        for n, axis in enumerate(self.kept_axes):
+            result[axis] = expanded[n if kept_only else axis]
+        return tuple(result)
+
+    # -- emission -----------------------------------------------------------------------
+    def new(self, text: str, indent: str = "") -> str:
+        name = f"x{self.count}"
+        self.count += 1
+        self.lines.append(f"{indent}{name} = {text}")
+        return name
+
+    def load(self, use: str, v: Value, indent: str = "") -> str:
+        row, column = self.offsets[use, v]
+        arg = f"a{self.r.inputs.index(v)}"
+        mask = {(1, 1): "mask", (1, 0): "row_mask", (0, 1): "col_mask", (0, 0): ""}
+        pointer = _pointer(arg, "", row, column)
+        return self.new(_load(pointer, mask[bool(row), bool(column)], v.dtype), indent)
+
+    def compute(self, op: Op, indent: str = "") -> None:
+        names = self.names
+        if op.output.name in self.rows:
+            names = {**names, **self.row_names}
+        self.names[op.output] = self.new(_expression(op, names), indent)
+
+    def store(self, v: Value, indent: str = "") -> None:
+        arg = f"o{self.r.outputs.index(v)}"
+        if v.name in self.rows:
+            pointer, mask = f"{arg} + i[:, None]", "row_mask"
+        else:
+            pointer, mask = _pointer(arg, "", *self.offsets["out", v]), "mask"
+        value = _stored(self.names[v], v.dtype)
+        self.lines.append(f"{indent}tl.store({pointer}, {value}, mask={mask})")
+
+    def write(self) -> Written:
+        for op in self.r.ops:
+            dtype = op.output.dtype
+            if op.kind == "reduction" and (
+                dtype == "bool" or (op.name == "mean" and dtype not in _FLOATS)
+            ):
+                raise CodegenError(f"region {self.r.name}: no {op.name} on {dtype}")
+        total = _program_index(self.row_count * max(self.columns, 1))
+        self.lines += [
+            f"i = {total} * {self.row_block} + tl.arange(0, {self.row_block})",
+            f"row_mask = (i < {self.row_count})[:, None]",
+            *self.row_split,
+        ]
+        for use, v in self.offsets:
+            if use == "row":
+                self.row_names[v] = self.load(use, v)
+        passes = self._whole() if self.whole else self._passes()
+        for v in self.r.outputs:
+            if v.name in self.rows:
+                self.store(v)
+        warps = 8 if self.block * self.row_block >= WIDE_BLOCK else 4
+        return Written(-(-self.row_count // self.row_block), self.lines, warps, passes)
+
+    def _columns(self, start: str, indent: str) -> None:
+        self.lines += [
+            f"{indent}j = {start}tl.arange(0, {self.block})",
+            f"{indent}col_mask = (j < {self.columns})[None, :]",
+            f"{indent}mask = row_mask & col_mask",
+            *(indent + line for line in self.col_split),
+        ]
+
+    def _whole(self) -> int:
+        self._columns("", "")
+        for use, v in self.offsets:
+            if use == "full":
+                self.names[v] = self.load(use, v)
+        for op in self.r.ops:
+            if op.kind == "reduction":
+                value = self.new(f"{self._combine(op)}[:, None]")
+                self.names[op.output] = self._finish_mean(op, value)
+            else:
+                self.compute(op)
+        for v in self.r.outputs:
+            if v.name not in self.rows:
+                self.store(v)
+        return 1
+
+    def _passes(self) -> int:
+        level: dict[Value, int] = {}
+        for op in self.r.ops:
+            level[op.output] = max((level.get(v, 0) for v in op.tensor_inputs), default=0)
+            level[op.output] += op.kind == "reduction"
+        full_outputs = [v for v in self.r.outputs if v.name not in self.rows]
+        reductions = [op for op in self.r.ops if op.kind == "reduction"]
+        row_ops = [
+            op for op in self.r.ops if op.output.name in self.rows and op.kind != "reduction"
+        ]
+        full_ops = [op for op in self.r.ops if op.output.name not in self.rows]
+        last = max([level[op.output] - 1 for op in reductions] + [level[v] for v in full_outputs])
+        for op in row_ops:
+            if level[op.output] == 0:
+                self.compute(op)
+        for n in range(last + 1):
+            now = [op for op in reductions if level[op.output] == n + 1]
+            stores = [v for v in full_outputs if level[v] == n]
+            needed = {op.tensor_inputs[0] for op in now} | set(stores)
+            for op in reversed(full_ops):
+                if op.output in needed:
+                    needed.update(op.tensor_inputs)
+            for op in now:
+                kind = "tl.float32" if op.output.dtype in _FLOATS else _TL_TYPES[op.output.dtype]
+                neutral = _literal(_neutral(op.name, op.output.dtype), op.output.dtype)
+                shape = f"[{self.row_block}, 1]"
+                self.names[op.output] = self.new(f"tl.full({shape}, {neutral}, {kind})")
+            self.lines.append(f"for start in range(0, {self.columns}, {self.block}):")
+            indent = "    "
+            self._columns("start + ", indent)
+            for use, v in self.offsets:
+                if use == "full" and v in needed:
+                    self.names[v] = self.load(use, v, indent)
+            for op in full_ops:
+                if op.output in needed:
+                    self.compute(op, indent)
+            for op in now:
+                acc = self.names[op.output]
+                self.lines.append(f"{indent}{acc} = {self._accumulate(op, acc)}")
+            for v in stores:
+                self.store(v, indent)
+            for op in now:
+                self.names[op.output] = self._finish_mean(op, self.names[op.output])
+            for op in row_ops:
+                if level[op.output] == n + 1:
+                    self.compute(op)
+        return last + 1
+
+    # -- reductions ---------------------------------------------------------------------
+    def _combine(self, op: Op) -> str:
+        """Reduce the block along its columns; masked-off entries count as neutral."""
+        dtype = op.output.dtype
+        neutral = _literal(_neutral(op.name, dtype), dtype)
+        masked = f"tl.where(mask, {self.names[op.tensor_inputs[0]]}, {neutral})"
+        if op.name in ("sum", "mean"):
+            return f"tl.sum({masked}, axis=1)"
+        return f"tl.reduce({masked}, 1, _{op.name}imum)"
+
+    def _accumulate(self, op: Op, acc: str) -> str:
+        block = f"{self._combine(op)}[:, None]"
+        if op.name in ("sum", "mean"):
+            return f"{acc} + {block}"
+        nan = f", {_NAN}" if op.output.dtype in _FLOATS else ""
+        return f"tl.{op.name}imum({acc}, {block}{nan})"
+
+    def _finish_mean(self, op: Op, value: str) -> str:
+        return self.new(f"{value} / {float(self.columns)}") if op.name == "mean" else value
+
+
+def _row(r: Region, strides: dict[str, Strides], max_row: int) -> Written:
+    return _RowKernel(r, strides, max_row).write()
 
 
 def _neutral(name: str, dtype: str) -> float | int:
@@ -396,48 +567,74 @@ def _neutral(name: str, dtype: str) -> float | int:
     return -(2 ** (bits - 1)) if name == "max" else 2 ** (bits - 1) - 1
 
 
-def _matmul(r: Region, strides: dict[str, Strides]) -> Written:
-    """One output tile per program; `tl.dot` accumulates over the inner axis in blocks."""
-    (a, b), out = r.ops[0].tensor_inputs, r.ops[0].output
+def _matmul(r: Region, strides: dict[str, Strides], max_row: int) -> Written:
+    """One output tile per program; `tl.dot` accumulates over the inner axis in blocks.
+
+    Elementwise ops of the region then run on the finished tile before it is stored.
+    """
+    product = next(op for op in r.ops if op.kind == "matmul")
+    (a, b), out = product.tensor_inputs, product.output
     if out.dtype not in _FLOATS:
         raise CodegenError(f"region {r.name}: matmul on {out.dtype} is not supported")
-    batch_shape, (m, n), k = out.shape[:-2], out.shape[-2:], a.shape[-1]
+    shape = out.shape
+    batch_shape, (m, n), k = shape[:-2], shape[-2:], a.shape[-1]
     sa, sb = strides[a.name], strides[b.name]
-    batch_dims, (batch_a, batch_b) = collapse(
+    inside = {op.output for op in r.ops}
+    extra = list(
+        dict.fromkeys(
+            v for op in r.ops if op is not product for v in op.tensor_inputs if v not in inside
+        )
+    )
+    reads = [expand_strides(v.shape, strides[v.name], shape) for v in extra]
+    batch_dims, (batch_a, batch_b, *batch_extra) = collapse(
         batch_shape,
         [
             expand_strides(a.shape[:-2], sa[:-2], batch_shape),
             expand_strides(b.shape[:-2], sb[:-2], batch_shape),
+            *(own[:-2] for own in reads),
         ],
     )
     bm, bn, bk = (min(max(next_power_of_two(x), MIN_TILE), MAX_TILE) for x in (m, n, k))
     tiles_m, tiles_n = -(-m // bm), -(-n // bn)
     split, coords = _coordinates("c", "batch", batch_dims)
-    base_a, base_b = _offset(coords, batch_a), _offset(coords, batch_b)
-
-    def pointer(arg: str, base: str, rows: str, cols: str) -> str:
-        return " + ".join(x for x in (arg, base, f"({rows})[:, None]", f"({cols})[None, :]") if x)
 
     # A size-1 axis can carry stride 0; its only index is 0, so the term is harmless.
-    load_a = pointer("a0", base_a, f"i * {sa[-2]}", f"k * {sa[-1]}")
-    same = a == b
-    load_b = pointer("a0" if same else "a1", base_b, f"k * {sb[-2]}", f"j * {sb[-1]}")
+    args = {v: f"a{i}" for i, v in enumerate(r.inputs)}
+    load_a = _pointer(args[a], _offset(coords, batch_a), f"i * {sa[-2]}", f"k * {sa[-1]}")
+    load_b = _pointer(args[b], _offset(coords, batch_b), f"k * {sb[-2]}", f"j * {sb[-1]}")
     lines = [
         f"pid = {_program_index(max(a.numel, b.numel, out.numel))}",
         f"batch = pid // {max(tiles_m * tiles_n, 1)}",
         *split,
         f"i = (pid // {max(tiles_n, 1)}) % {max(tiles_m, 1)} * {bm} + tl.arange(0, {bm})",
         f"j = pid % {max(tiles_n, 1)} * {bn} + tl.arange(0, {bn})",
+        f"row_mask = (i < {m})[:, None]",
+        f"col_mask = (j < {n})[None, :]",
         f"acc = tl.zeros([{bm}, {bn}], tl.float32)",
         f"for start in range(0, {k}, {bk}):",
         f"    k = start + tl.arange(0, {bk})",
-        f"    x = tl.load({load_a}, mask=(i < {m})[:, None] & (k < {k})[None, :], other=0)",
-        f"    y = tl.load({load_b}, mask=(k < {k})[:, None] & (j < {n})[None, :], other=0)",
+        f"    x = tl.load({load_a}, mask=row_mask & (k < {k})[None, :], other=0)",
+        f"    y = tl.load({load_b}, mask=(k < {k})[:, None] & col_mask, other=0)",
         "    acc += tl.dot(x, y)",
-        f"out = {pointer('o0', f'batch * {m * n}', f'i * {n}', 'j')}",
-        f"tl.store(out, {_stored('acc', out.dtype)}, mask=(i < {m})[:, None] & (j < {n})[None, :])",
+        "mask = row_mask & col_mask",
     ]
-    return math.prod(batch_shape) * tiles_m * tiles_n, *_finish(r.inputs, r.outputs, lines)
+    names = {out: "acc"}
+    for v, own, batch in zip(extra, reads, batch_extra, strict=True):
+        row = _offset(["i"], own[-2:-1])
+        column = _offset(["j"], own[-1:])
+        pointer = _pointer(args[v], _offset(coords, batch), row, column)
+        mask = {(1, 1): "mask", (1, 0): "row_mask", (0, 1): "col_mask", (0, 0): ""}
+        names[v] = f"x{len(names) - 1}"
+        lines.append(f"{names[v]} = {_load(pointer, mask[bool(row), bool(column)], v.dtype)}")
+    for op in r.ops:
+        if op is not product:
+            expression = _expression(op, names)
+            names[op.output] = f"x{len(names) - 1}"
+            lines.append(f"{names[op.output]} = {expression}")
+    for i, v in enumerate(r.outputs):
+        pointer = _pointer(f"o{i}", f"batch * {m * n}", f"i * {n}", "j")
+        lines.append(f"tl.store({pointer}, {_stored(names[v], v.dtype)}, mask=mask)")
+    return Written(math.prod(batch_shape) * tiles_m * tiles_n, lines)
 
 
-_WRITERS = {"pointwise": _pointwise, "reduction": _reduction, "matmul": _matmul}
+_WRITERS = {"pointwise": _pointwise, "reduction": _row, "row": _row, "matmul": _matmul}

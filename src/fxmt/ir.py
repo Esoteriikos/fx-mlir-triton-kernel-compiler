@@ -36,7 +36,8 @@ ELEMENTWISE = UNARY + BINARY + COMPARE + TERNARY + ("cast",)
 
 REDUCTIONS = ("sum", "max", "min", "mean")
 
-OP_KINDS = ("elementwise", "broadcast", "reduction", "matmul", "reshape", "permute", "constant")
+# Region kinds that launch a kernel; the others are views or scalar fills.
+COMPUTE_KINDS = ("pointwise", "reduction", "row", "matmul")
 
 DTYPE_BYTES = {"f32": 4, "f16": 2, "bf16": 2, "f64": 8, "i64": 8, "i32": 4, "bool": 1}
 
@@ -152,11 +153,10 @@ class Graph:
 
 @dataclass
 class Region:
-    """A group of ops that one kernel computes.
+    """A group of ops that one kernel computes. `regions.form_of` defines the kinds.
 
-    kind: "pointwise" | "reduction" | "matmul" | "reshape" | "permute" | "broadcast" | "constant"
-    iter_shape: shape the kernel iterates over (pointwise: the output; reduction: the
-    reduction's input), or None for the single-op kinds.
+    iter_shape is the shape the kernel iterates over: the output of a pointwise or matmul
+    region, the reduced input of a reduction or row region. axes are the reduced axes.
     """
 
     name: str
@@ -164,20 +164,16 @@ class Region:
     ops: list[Op]
     inputs: list[Value]
     outputs: list[Value]
-    iter_shape: Shape | None = None
-
-    @property
-    def reduction(self) -> Op | None:
-        for op in self.ops:
-            if op.kind == "reduction":
-                return op
-        return None
+    iter_shape: Shape
+    axes: tuple[int, ...] = ()
 
     def __str__(self) -> str:
         ins = ", ".join("%" + v.name for v in self.inputs)
         outs = ", ".join("%" + v.name for v in self.outputs)
-        shape = "" if self.iter_shape is None else f" iter=[{','.join(map(str, self.iter_shape))}]"
-        lines = [f"region {self.name} kind={self.kind}{shape} inputs=({ins}) outputs=({outs})"]
+        shape = f"iter=[{','.join(map(str, self.iter_shape))}]"
+        if self.axes:
+            shape += f" axes=[{','.join(map(str, self.axes))}]"
+        lines = [f"region {self.name} kind={self.kind} {shape} inputs=({ins}) outputs=({outs})"]
         lines += [f"    {op}" for op in self.ops]
         return "\n".join(lines)
 

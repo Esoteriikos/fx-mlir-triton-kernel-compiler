@@ -1,3 +1,5 @@
+import pytest
+
 from fxmt.fusion import fuse
 from fxmt.ir import Scalar
 from fxmt.plan import Plan, before_and_after, measure
@@ -41,3 +43,59 @@ def test_fusion_never_moves_more_bytes():
         before, after = before_and_after(build())
         assert after.bytes_moved <= before.bytes_moved, name
         assert after.launches <= before.launches, name
+
+
+def _chain():
+    b = Builder()
+    return b.graph(b.ew("tanh", b.ew("exp", b.input("x", 8, 8))))
+
+
+def _prologue():
+    b = Builder()
+    return b.graph(b.reduce("sum", b.ew("exp", b.input("x", 8, 8)), 1))
+
+
+def _broadcast():
+    b = Builder()
+    return b.graph(b.ew("mul", b.input("x", 8, 8), b.ew("exp", b.input("w", 8))))
+
+
+def _row():
+    b = Builder()
+    x = b.input("x", 8, 8)
+    return b.graph(b.ew("sub", x, b.reduce("mean", x, 1, keepdim=True)))
+
+
+def _epilogue():
+    b = Builder()
+    product = b.op("matmul", "matmul", b.input("x", 8, 8), b.input("w", 8, 8))
+    return b.graph(b.ew("tanh", product))
+
+
+def _recompute():
+    b = Builder()
+    x = b.input("x", 8, 8)
+    mid = b.ew("exp", x)
+    return b.graph(b.ew("add", b.op("matmul", "matmul", x, x), mid), b.reduce("sum", mid, 1))
+
+
+# Tensors are 8x8 f32, 256 bytes, or 8 long, 32 bytes.
+@pytest.mark.parametrize(
+    "rule,build,launches,saved",
+    [
+        ("pointwise", _chain, 1, 2 * 256),
+        ("prologue", _prologue, 1, 2 * 256),
+        ("broadcast", _broadcast, 1, 2 * 32),
+        ("row", _row, 1, 256 + 2 * 32),
+        ("epilogue", _epilogue, 1, 2 * 256),
+        ("recompute", _recompute, 0, 256),
+    ],
+)
+def test_what_each_rule_saves(rule, build, launches, saved):
+    graph = build()
+    # broadcast and recompute extend kernels the other rules allow; the rest stand alone.
+    base = {"broadcast": ("pointwise",), "recompute": ("pointwise", "prologue", "row", "epilogue")}
+    without = measure(fuse(graph, base.get(rule, ())))
+    with_rule = measure(fuse(graph, (*base.get(rule, ()), rule)))
+    assert without.launches - with_rule.launches == launches
+    assert without.bytes_moved - with_rule.bytes_moved == saved
