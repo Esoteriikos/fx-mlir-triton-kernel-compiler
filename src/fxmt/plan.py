@@ -9,8 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .fusion import COMPUTE_KINDS, fuse
-from .ir import DTYPE_BYTES, FusedGraph, Graph, Value
+from .ir import COMPUTE_KINDS, DTYPE_BYTES, FusedGraph, Graph, Value
 from .layout import Strides, assign_strides
 
 
@@ -54,4 +53,6 @@ def measure(fused: FusedGraph) -> Plan:
 
 def before_and_after(graph: Graph) -> tuple[Plan, Plan]:
     """The plan with one kernel per op and the plan after fusion, over the same graph."""
+    from .fusion import fuse  # fusion measures plans, so it imports this module
+
     return measure(fuse(graph, rules=())), measure(fuse(graph))

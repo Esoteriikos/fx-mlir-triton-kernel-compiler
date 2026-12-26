@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .triton_backend import MAX_ROW
 
 RTOL, ATOL = 1e-4, 1e-5
 
@@ -29,27 +30,35 @@ def build_parser() -> argparse.ArgumentParser:
     which.add_argument("--model")
     which.add_argument("--all", action="store_true", help="every built-in model")
     run.add_argument("--no-fuse", action="store_true", help="one kernel per op")
+    for command in (compile_, run):
+        command.add_argument(
+            "--max-row",
+            type=int,
+            default=MAX_ROW,
+            help="longest row a kernel holds whole; longer rows are read once per pass",
+        )
+    compile_.add_argument("--mlir-opt", help="canonicalise the module with this mlir-opt")
     run.add_argument("--json", type=Path, help="also write the report to this file")
     return parser
 
 
-def _rules(no_fuse: bool) -> tuple:
-    from .fusion import DEFAULT_RULES
+def _rules(no_fuse: bool) -> tuple[str, ...]:
+    from .fusion import ALL_RULES
 
-    return () if no_fuse else DEFAULT_RULES
+    return () if no_fuse else ALL_RULES
 
 
 def compile_command(args: argparse.Namespace) -> int:
     from .frontend import capture
     from .fusion import compute_regions, fuse
-    from .mlir import emit_module
+    from .lower import lower
     from .models import build
-    from .triton_backend import generate
 
     case = build(args.model)
     graph = capture(case.model, case.inputs)
     fused = fuse(graph, _rules(args.no_fuse))
-    mlir, program = emit_module(fused), generate(fused)
+    lowered = lower(fused, args.max_row, args.mlir_opt)
+    mlir, program = lowered.mlir, lowered.program
     print(f"== captured IR ==\n{graph}\n\n== regions ==\n{fused}\n\n== MLIR ==\n{mlir}")
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -75,7 +84,9 @@ def run_command(args: argparse.Namespace) -> int:
     print(f"{'model':22} {'kernels':>7} {'max abs error':>14} {'max rel error':>14}  result")
     for name in NAMES if args.all else [args.model]:
         case = build(name)
-        report = compare_with_eager(case.model, case.inputs, _rules(args.no_fuse), RTOL, ATOL)
+        report = compare_with_eager(
+            case.model, case.inputs, _rules(args.no_fuse), RTOL, ATOL, args.max_row
+        )
         rows.append({"model": name, **report})
         print(
             f"{name:22} {report['kernels']:7d} {report['max_abs_error']:14.3e} "
@@ -90,6 +101,7 @@ def run_command(args: argparse.Namespace) -> int:
             "rtol": RTOL,
             "atol": ATOL,
             "fused": not args.no_fuse,
+            "max_row": args.max_row,
             "models": rows,
         }
         args.json.parent.mkdir(parents=True, exist_ok=True)

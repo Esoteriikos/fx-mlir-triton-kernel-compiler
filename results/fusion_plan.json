@@ -4,12 +4,66 @@
   "torch": "2.16.0",
   "totals": {
     "one_kernel_per_op": {
-      "launches": 290,
-      "bytes_moved": 1584624
+      "launches": 279,
+      "bytes_moved": 1556760
     },
     "fused": {
-      "launches": 175,
-      "bytes_moved": 984996
+      "launches": 77,
+      "bytes_moved": 657564
+    }
+  },
+  "rules": {
+    "none": {
+      "launches": 279,
+      "bytes_moved": 1556760
+    },
+    "+ pointwise": {
+      "launches": 191,
+      "bytes_moved": 1043196
+    },
+    "+ prologue": {
+      "launches": 181,
+      "bytes_moved": 1019900
+    },
+    "+ broadcast": {
+      "launches": 167,
+      "bytes_moved": 1020836
+    },
+    "+ row": {
+      "launches": 104,
+      "bytes_moved": 779228
+    },
+    "+ epilogue": {
+      "launches": 79,
+      "bytes_moved": 658524
+    },
+    "+ recompute": {
+      "launches": 77,
+      "bytes_moved": 657564
+    },
+    "all but pointwise": {
+      "launches": 97,
+      "bytes_moved": 778996
+    },
+    "all but prologue": {
+      "launches": 81,
+      "bytes_moved": 666924
+    },
+    "all but broadcast": {
+      "launches": 81,
+      "bytes_moved": 658668
+    },
+    "all but row": {
+      "launches": 119,
+      "bytes_moved": 776532
+    },
+    "all but epilogue": {
+      "launches": 102,
+      "bytes_moved": 778268
+    },
+    "all but recompute": {
+      "launches": 79,
+      "bytes_moved": 658524
     }
   },
   "models": {
@@ -23,12 +77,12 @@
         "bytes_moved": 394496
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 173312,
-        "bytes_written": 40960,
-        "launches": 4,
-        "bytes_moved": 214272
+        "bytes_read": 152832,
+        "bytes_written": 20480,
+        "launches": 2,
+        "bytes_moved": 173312
       }
     },
     "mlp_relu": {
@@ -41,12 +95,12 @@
         "bytes_moved": 20928
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 15808,
-        "bytes_written": 3200,
-        "launches": 4,
-        "bytes_moved": 19008
+        "bytes_read": 14208,
+        "bytes_written": 1600,
+        "launches": 2,
+        "bytes_moved": 15808
       }
     },
     "mlp_tanh_nobias": {
@@ -59,12 +113,12 @@
         "bytes_moved": 13504
       },
       "fused": {
-        "kernels": 3,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 10592,
-        "bytes_written": 2912,
-        "launches": 3,
-        "bytes_moved": 13504
+        "bytes_read": 9472,
+        "bytes_written": 1792,
+        "launches": 2,
+        "bytes_moved": 11264
       }
     },
     "mlp_silu_3d": {
@@ -77,12 +131,12 @@
         "bytes_moved": 67456
       },
       "fused": {
-        "kernels": 5,
+        "kernels": 3,
         "copies": 0,
-        "bytes_read": 35200,
-        "bytes_written": 18432,
-        "launches": 5,
-        "bytes_moved": 53632
+        "bytes_read": 28288,
+        "bytes_written": 11520,
+        "launches": 3,
+        "bytes_moved": 39808
       }
     },
     "mlp_leaky_relu": {
@@ -95,12 +149,12 @@
         "bytes_moved": 9088
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 5440,
-        "bytes_written": 1152,
-        "launches": 4,
-        "bytes_moved": 6592
+        "bytes_read": 4864,
+        "bytes_written": 576,
+        "launches": 2,
+        "bytes_moved": 5440
       }
     },
     "swiglu": {
@@ -123,74 +177,74 @@
     },
     "residual_mlp": {
       "one_kernel_per_op": {
-        "kernels": 21,
+        "kernels": 20,
         "copies": 0,
-        "bytes_read": 53104,
-        "bytes_written": 29640,
-        "launches": 21,
-        "bytes_moved": 82744
+        "bytes_read": 51784,
+        "bytes_written": 28360,
+        "launches": 20,
+        "bytes_moved": 80144
       },
       "fused": {
-        "kernels": 10,
+        "kernels": 5,
         "copies": 0,
-        "bytes_read": 33824,
-        "bytes_written": 12920,
-        "launches": 10,
-        "bytes_moved": 46744
+        "bytes_read": 27264,
+        "bytes_written": 8960,
+        "launches": 5,
+        "bytes_moved": 36224
       }
     },
     "layernorm": {
       "one_kernel_per_op": {
-        "kernels": 11,
+        "kernels": 10,
         "copies": 0,
-        "bytes_read": 6624,
-        "bytes_written": 4688,
-        "launches": 11,
-        "bytes_moved": 11312
+        "bytes_read": 5840,
+        "bytes_written": 3920,
+        "launches": 10,
+        "bytes_moved": 9760
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 2752,
-        "bytes_written": 816,
-        "launches": 4,
-        "bytes_moved": 3568
+        "bytes_read": 1152,
+        "bytes_written": 768,
+        "launches": 1,
+        "bytes_moved": 1920
       }
     },
     "layernorm_gelu": {
       "one_kernel_per_op": {
-        "kernels": 16,
+        "kernels": 15,
         "copies": 0,
-        "bytes_read": 58240,
-        "bytes_written": 45376,
-        "launches": 16,
-        "bytes_moved": 103616
+        "bytes_read": 54080,
+        "bytes_written": 41280,
+        "launches": 15,
+        "bytes_moved": 95360
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 13056,
-        "bytes_written": 4288,
-        "launches": 4,
-        "bytes_moved": 17344
+        "bytes_read": 4608,
+        "bytes_written": 4096,
+        "launches": 1,
+        "bytes_moved": 8704
       }
     },
     "layernorm_2d": {
       "one_kernel_per_op": {
-        "kernels": 11,
+        "kernels": 10,
         "copies": 0,
-        "bytes_read": 6312,
-        "bytes_written": 4380,
-        "launches": 11,
-        "bytes_moved": 10692
+        "bytes_read": 5580,
+        "bytes_written": 3660,
+        "launches": 10,
+        "bytes_moved": 9240
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 2688,
-        "bytes_written": 756,
-        "launches": 4,
-        "bytes_moved": 3444
+        "bytes_read": 1200,
+        "bytes_written": 720,
+        "launches": 1,
+        "bytes_moved": 1920
       }
     },
     "rmsnorm": {
@@ -203,30 +257,30 @@
         "bytes_moved": 25680
       },
       "fused": {
-        "kernels": 3,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 7536,
-        "bytes_written": 3696,
-        "launches": 3,
-        "bytes_moved": 11232
+        "bytes_read": 3840,
+        "bytes_written": 3584,
+        "launches": 1,
+        "bytes_moved": 7424
       }
     },
     "standardise_axes": {
       "one_kernel_per_op": {
-        "kernels": 9,
+        "kernels": 8,
         "copies": 0,
-        "bytes_read": 5832,
-        "bytes_written": 3900,
-        "launches": 9,
-        "bytes_moved": 9732
+        "bytes_read": 4860,
+        "bytes_written": 2940,
+        "launches": 8,
+        "bytes_moved": 7800
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 2928,
-        "bytes_written": 996,
-        "launches": 4,
-        "bytes_moved": 3924
+        "bytes_read": 960,
+        "bytes_written": 960,
+        "launches": 1,
+        "bytes_moved": 1920
       }
     },
     "l2_normalise": {
@@ -239,12 +293,12 @@
         "bytes_moved": 4056
       },
       "fused": {
-        "kernels": 3,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 1632,
-        "bytes_written": 840,
-        "launches": 3,
-        "bytes_moved": 2472
+        "bytes_read": 792,
+        "bytes_written": 792,
+        "launches": 1,
+        "bytes_moved": 1584
       }
     },
     "softmax": {
@@ -257,12 +311,12 @@
         "bytes_moved": 25728
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 12864,
-        "bytes_written": 6464,
-        "launches": 4,
-        "bytes_moved": 19328
+        "bytes_read": 3200,
+        "bytes_written": 3200,
+        "launches": 1,
+        "bytes_moved": 6400
       }
     },
     "softmax_first_axis": {
@@ -275,12 +329,12 @@
         "bytes_moved": 2000
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 1000,
-        "bytes_written": 520,
-        "launches": 4,
-        "bytes_moved": 1520
+        "bytes_read": 240,
+        "bytes_written": 240,
+        "launches": 1,
+        "bytes_moved": 480
       }
     },
     "softmax_long_row": {
@@ -293,12 +347,12 @@
         "bytes_moved": 240048
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 120024,
-        "bytes_written": 60024,
-        "launches": 4,
-        "bytes_moved": 180048
+        "bytes_read": 30000,
+        "bytes_written": 30000,
+        "launches": 1,
+        "bytes_moved": 60000
       }
     },
     "softmax_temperature": {
@@ -311,12 +365,12 @@
         "bytes_moved": 4176
       },
       "fused": {
-        "kernels": 5,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 2088,
-        "bytes_written": 1272,
-        "launches": 5,
-        "bytes_moved": 3360
+        "bytes_read": 408,
+        "bytes_written": 408,
+        "launches": 1,
+        "bytes_moved": 816
       }
     },
     "log_softmax": {
@@ -329,30 +383,30 @@
         "bytes_moved": 6496
       },
       "fused": {
-        "kernels": 5,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 3248,
-        "bytes_written": 1648,
-        "launches": 5,
-        "bytes_moved": 4896
+        "bytes_read": 800,
+        "bytes_written": 800,
+        "launches": 1,
+        "bytes_moved": 1600
       }
     },
     "entropy": {
       "one_kernel_per_op": {
-        "kernels": 14,
+        "kernels": 10,
         "copies": 0,
-        "bytes_read": 12624,
-        "bytes_written": 6888,
-        "launches": 14,
-        "bytes_moved": 19512
+        "bytes_read": 8760,
+        "bytes_written": 4920,
+        "launches": 10,
+        "bytes_moved": 13680
       },
       "fused": {
-        "kernels": 9,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 7824,
-        "bytes_written": 2088,
-        "launches": 9,
-        "bytes_moved": 9912
+        "bytes_read": 960,
+        "bytes_written": 24,
+        "launches": 1,
+        "bytes_moved": 984
       }
     },
     "attention_scores": {
@@ -365,12 +419,12 @@
         "bytes_moved": 8512
       },
       "fused": {
-        "kernels": 2,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 6592,
-        "bytes_written": 1920,
-        "launches": 2,
-        "bytes_moved": 8512
+        "bytes_read": 5632,
+        "bytes_written": 960,
+        "launches": 1,
+        "bytes_moved": 6592
       }
     },
     "attention_softmax": {
@@ -383,12 +437,12 @@
         "bytes_moved": 38880
       },
       "fused": {
-        "kernels": 6,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 22752,
-        "bytes_written": 10944,
-        "launches": 6,
-        "bytes_moved": 33696
+        "bytes_read": 11808,
+        "bytes_written": 5184,
+        "launches": 2,
+        "bytes_moved": 16992
       }
     },
     "attention_masked": {
@@ -401,12 +455,12 @@
         "bytes_moved": 11584
       },
       "fused": {
-        "kernels": 7,
+        "kernels": 3,
         "copies": 0,
-        "bytes_read": 6336,
-        "bytes_written": 3200,
-        "launches": 7,
-        "bytes_moved": 9536
+        "bytes_read": 4160,
+        "bytes_written": 2048,
+        "launches": 3,
+        "bytes_moved": 6208
       }
     },
     "attention_cosine": {
@@ -419,12 +473,12 @@
         "bytes_moved": 7244
       },
       "fused": {
-        "kernels": 7,
+        "kernels": 3,
         "copies": 0,
-        "bytes_read": 3552,
-        "bytes_written": 1388,
-        "launches": 7,
-        "bytes_moved": 4940
+        "bytes_read": 2304,
+        "bytes_written": 1292,
+        "launches": 3,
+        "bytes_moved": 3596
       }
     },
     "self_attention": {
@@ -437,30 +491,30 @@
         "bytes_moved": 76908
       },
       "fused": {
-        "kernels": 16,
+        "kernels": 7,
         "copies": 4,
-        "bytes_read": 47304,
-        "bytes_written": 24996,
-        "launches": 20,
-        "bytes_moved": 72300
+        "bytes_read": 36132,
+        "bytes_written": 16128,
+        "launches": 11,
+        "bytes_moved": 52260
       }
     },
     "transformer_block": {
       "one_kernel_per_op": {
-        "kernels": 51,
+        "kernels": 49,
         "copies": 4,
-        "bytes_read": 167048,
-        "bytes_written": 95364,
-        "launches": 55,
-        "bytes_moved": 262412
+        "bytes_read": 163880,
+        "bytes_written": 92292,
+        "launches": 53,
+        "bytes_moved": 256172
       },
       "fused": {
-        "kernels": 31,
+        "kernels": 13,
         "copies": 4,
-        "bytes_read": 118472,
-        "bytes_written": 52932,
-        "launches": 35,
-        "bytes_moved": 171404
+        "bytes_read": 91556,
+        "bytes_written": 36096,
+        "launches": 17,
+        "bytes_moved": 127652
       }
     },
     "rotary_pairs": {
@@ -473,12 +527,12 @@
         "bytes_moved": 5760
       },
       "fused": {
-        "kernels": 4,
+        "kernels": 2,
         "copies": 0,
-        "bytes_read": 2240,
-        "bytes_written": 960,
-        "launches": 4,
-        "bytes_moved": 3200
+        "bytes_read": 1600,
+        "bytes_written": 640,
+        "launches": 2,
+        "bytes_moved": 2240
       }
     },
     "outer_broadcast": {
@@ -545,12 +599,12 @@
         "bytes_moved": 1744
       },
       "fused": {
-        "kernels": 2,
+        "kernels": 1,
         "copies": 0,
-        "bytes_read": 592,
-        "bytes_written": 192,
-        "launches": 2,
-        "bytes_moved": 784
+        "bytes_read": 496,
+        "bytes_written": 96,
+        "launches": 1,
+        "bytes_moved": 592
       }
     }
   }

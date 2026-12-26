@@ -11,7 +11,8 @@ def one_region_per_op(graph):
         kind = "pointwise" if op.kind == "elementwise" else op.kind
         shape = op.tensor_inputs[0].shape if kind == "reduction" else op.output.shape
         inputs = list(dict.fromkeys(op.tensor_inputs))
-        regions.append(Region(f"r{i}", kind, [op], inputs, [op.output], shape))
+        axes = op.attrs["dims"] if kind == "reduction" else ()
+        regions.append(Region(f"r{i}", kind, [op], inputs, [op.output], shape, axes))
     return FusedGraph(graph, regions)
 
 
@@ -71,6 +72,15 @@ def test_rejects_undeclared_region_output():
     fg = one_region_per_op(softmax_graph(3, 5))
     fg.regions[2].outputs.clear()
     with pytest.raises(VerifyError, match="crossing out"):
+        verify_fused(fg)
+
+
+def test_rejects_a_region_that_is_not_one_kernel():
+    g = softmax_graph(3, 5)
+    fg = one_region_per_op(g)
+    merged = Region("r", "pointwise", g.ops[1:3], fg.regions[1].inputs, [g.ops[2].output], (3, 4))
+    fg.regions[1:3] = [merged]
+    with pytest.raises(VerifyError, match="its ops are pointwise over"):
         verify_fused(fg)
 
 

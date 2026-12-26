@@ -5,8 +5,9 @@ import torch
 
 import numpy_tl
 from fxmt.frontend import torch_dtype
-from fxmt.fusion import fuse
-from fxmt.triton_backend import CodegenError, generate, next_power_of_two
+from fxmt.fusion import ALL_RULES, fuse
+from fxmt.lower import lower
+from fxmt.triton_backend import MAX_ROW, CodegenError, generate, next_power_of_two
 from graphs import GRAPHS, Builder, softmax_graph
 from ir_eval import assert_close, run_graph
 
@@ -31,9 +32,23 @@ def test_kernel_arithmetic_matches_eager(name):
     graph = GRAPHS[name]()
     inputs = example_inputs(graph)
     want = run_graph(graph, inputs)
-    got = numpy_tl.load(generate(fuse(graph)))["forward"](*inputs)
     half = name == "f16"
-    assert_close(list(got), want, rtol=2e-2 if half else 1e-4, atol=5e-3 if half else 1e-5)
+    for rules, max_row in ((ALL_RULES, MAX_ROW), (ALL_RULES, 8), ((), MAX_ROW)):
+        got = numpy_tl.load(lower(fuse(graph, rules), max_row).program)["forward"](*inputs)
+        assert_close(list(got), want, rtol=2e-2 if half else 1e-4, atol=5e-3 if half else 1e-5)
+
+
+def test_row_length_decides_between_one_pass_and_three():
+    # The maximum, then the sum of exponentials that needs it, then the division.
+    fused = fuse(softmax_graph(2, 40))
+    (whole,), (walked,) = generate(fused).kernels, generate(fused, max_row=16).kernels
+    assert (whole.passes, walked.passes) == (1, 3)
+    assert "for start in range" not in generate(fused).source
+
+
+def test_long_rows_get_more_warps():
+    assert generate(fuse(softmax_graph(2, 100))).kernels[0].warps == 4
+    assert generate(fuse(softmax_graph(2, 4000))).kernels[0].warps == 8
 
 
 def test_non_contiguous_inputs_are_accepted():

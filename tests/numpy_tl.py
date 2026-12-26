@@ -130,7 +130,7 @@ class Kernel:
         return self.fn(*args)
 
     def __getitem__(self, grid):
-        def launch(*tensors: torch.Tensor) -> None:
+        def launch(*tensors: torch.Tensor, num_warps: int = 4) -> None:
             assert grid[0] > 0, "empty grid"
             buffers = [Buffer(t) for t in tensors]
             with np.errstate(all="ignore"):  # masked-off lanes compute on filler values

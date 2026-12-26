@@ -7,10 +7,11 @@ import torch
 
 import numpy_tl
 from fxmt.frontend import capture
-from fxmt.fusion import compute_regions, fuse
-from fxmt.mlir import emit_module, find_mlir_opt, validate
+from fxmt.fusion import ALL_RULES, compute_regions, fuse
+from fxmt.lower import lower
+from fxmt.mlir import find_mlir_opt
 from fxmt.models import NAMES, build
-from fxmt.triton_backend import generate
+from fxmt.triton_backend import MAX_ROW
 from ir_eval import assert_close, run_fused, run_graph
 
 MLIR_OPT = find_mlir_opt()
@@ -50,9 +51,9 @@ def test_fusion_never_adds_kernels(name):
 @pytest.mark.parametrize("name", NAMES)
 def test_generated_kernel_arithmetic_matches_eager(name):
     case, graph, want = captured(name)
-    for rules in ({}, {"rules": ()}):
-        fused = fuse(graph, **rules)
-        program = generate(fused)
+    for rules, max_row in ((ALL_RULES, MAX_ROW), (ALL_RULES, 16), ((), MAX_ROW)):
+        fused = fuse(graph, rules)
+        program = lower(fused, max_row).program
         assert len(program.kernels) == len(compute_regions(fused))
         params = [graph.params[v.name] for v in fused.graph.param_values]
         got = numpy_tl.load(program)["forward"](*case.inputs, *params)
@@ -62,8 +63,13 @@ def test_generated_kernel_arithmetic_matches_eager(name):
 @pytest.mark.mlir
 @pytest.mark.skipif(MLIR_OPT is None, reason="mlir-opt is not on PATH")
 @pytest.mark.parametrize("name", NAMES)
-def test_mlir_opt_accepts_model(name):
-    validate(emit_module(fuse(captured(name)[1])), MLIR_OPT)
+def test_canonicalised_model_keeps_its_kernels(name):
+    case, graph, want = captured(name)
+    fused = fuse(graph)
+    program = lower(fused, mlir_opt=MLIR_OPT).program
+    assert len(program.kernels) == len(compute_regions(fused))
+    params = [graph.params[v.name] for v in fused.graph.param_values]
+    assert_close(list(numpy_tl.load(program)["forward"](*case.inputs, *params)), want)
 
 
 @pytest.mark.gpu

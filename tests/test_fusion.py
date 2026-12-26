@@ -1,7 +1,8 @@
 import pytest
 
-from fxmt.fusion import compute_regions, fuse, pointwise_chain, pointwise_into_reduction
+from fxmt.fusion import ALL_RULES, compute_regions, fuse
 from fxmt.ir import Scalar
+from fxmt.plan import measure
 from fxmt.simplify import simplify
 from fxmt.verify import verify_graph
 from graphs import Builder, softmax_graph
@@ -33,9 +34,10 @@ def test_no_rules_gives_one_region_per_op():
     assert len(fuse(g, rules=()).regions) == len(g.ops) == 5
 
 
-def test_softmax_is_four_kernels_under_level_one_rules():
-    # exp is read by both the sum and the division, so no single region holds its consumers.
-    assert shape_of(fuse(softmax_graph(3, 5))) == [
+def test_softmax_is_one_row_kernel_and_four_without_the_row_rule():
+    g = softmax_graph(3, 5)
+    assert shape_of(fuse(g)) == [("row", ["max", "sub", "exp", "sum", "div"])]
+    assert shape_of(fuse(g, ("pointwise", "prologue"))) == [
         ("reduction", ["max"]),
         ("pointwise", ["sub", "exp"]),
         ("reduction", ["sum"]),
@@ -49,25 +51,29 @@ def test_prologue_joins_reduction():
     total = b.reduce("sum", b.ew("mul", x, x), 1)
     g = b.graph(total)
     assert shape_of(fuse(g)) == [("reduction", ["mul", "sum"])]
-    assert len(fuse(g, rules=(pointwise_chain,)).regions) == 2
-    assert len(fuse(g, rules=(pointwise_into_reduction,)).regions) == 1
+    assert len(fuse(g, rules=("pointwise",)).regions) == 2
+    assert len(fuse(g, rules=("prologue",)).regions) == 1
 
 
-def test_broadcasting_prologue_joins_only_at_the_iteration_shape():
+def test_smaller_op_is_evaluated_where_it_is_broadcast():
     b = Builder()
     x, w = b.input("x", 4, 8), b.input("w", 8)
-    scale = b.ew("exp", w)
-    fused = fuse(b.graph(b.reduce("sum", b.ew("mul", x, scale), 1)))
-    assert shape_of(fused) == [("pointwise", ["exp"]), ("reduction", ["mul", "sum"])]
+    g = b.graph(b.reduce("sum", b.ew("mul", x, b.ew("exp", w)), 1))
+    assert shape_of(fuse(g)) == [("reduction", ["exp", "mul", "sum"])]
+    assert shape_of(fuse(g, ("pointwise", "prologue"))) == [
+        ("pointwise", ["exp"]),
+        ("reduction", ["mul", "sum"]),
+    ]
 
 
-def test_value_with_consumers_in_two_regions_is_computed_once():
+def test_value_read_by_two_kernels_is_an_extra_output():
     b = Builder()
-    x = b.input("x", 4, 8)
-    e = b.ew("exp", x)
-    fused = fuse(b.graph(b.reduce("sum", e, 1), b.ew("neg", e)))
-    assert sum(op.name == "exp" for r in fused.regions for op in r.ops) == 1
-    assert len(fused.regions) == 3
+    x, y = b.input("x", 4, 8), b.input("y", 8, 4)
+    e = b.ew("exp", b.ew("exp", x))
+    turned = b.op("permute", "permute", e, dims=(1, 0))
+    fused = fuse(b.graph(b.ew("neg", e), b.ew("add", turned, y)), ("pointwise",))
+    assert [len(r.outputs) for r in compute_regions(fused)] == [2, 1]
+    assert sum(op.name == "exp" for r in fused.regions for op in r.ops) == 2
 
 
 def test_graph_output_inside_a_chain_is_an_extra_kernel_output():
@@ -79,24 +85,73 @@ def test_graph_output_inside_a_chain_is_an_extra_kernel_output():
     assert len(fused.regions[0].outputs) == 2
 
 
-def test_graph_output_does_not_join_a_reduction():
+def test_full_and_row_outputs_from_one_kernel():
     b = Builder()
     x = b.input("x", 4, 8)
     mid = b.ew("exp", x)
-    assert len(fuse(b.graph(mid, b.reduce("sum", mid, 1))).regions) == 2
+    g = b.graph(mid, b.reduce("sum", mid, 1))
+    (only,) = fuse(g).regions
+    assert [v.shape for v in only.outputs] == [(4, 8), (4,)]
+    assert len(fuse(g, ("pointwise", "prologue")).regions) == 2
 
 
-def test_no_region_cycle_through_a_reduction():
-    # x - mean(x): sub must not merge with anything that the mean depends on.
+def test_no_cycle_through_a_kernel_that_cannot_join():
+    # exp feeds sub directly and through a mean over other axes; merging exp with sub would
+    # need the mean before the kernel that produces its input has run.
     b = Builder()
     x = b.input("x", 4, 8)
     e = b.ew("exp", x)
-    fused = fuse(b.graph(b.ew("sub", e, b.reduce("mean", e, 1, keepdim=True))))
-    assert shape_of(fused) == [
-        ("pointwise", ["exp"]),
-        ("reduction", ["mean"]),
-        ("pointwise", ["sub"]),
-    ]
+    product = b.op("matmul", "matmul", e, b.input("w", 8, 8))
+    fused = fuse(b.graph(b.ew("sub", e, product)))
+    assert shape_of(fused) == [("pointwise", ["exp"]), ("matmul", ["matmul", "sub"])]
+
+
+def test_reductions_over_different_axes_stay_apart():
+    b = Builder()
+    x = b.input("x", 4, 8)
+    rows = b.ew("sub", x, b.reduce("mean", x, 1, keepdim=True))
+    fused = fuse(b.graph(b.ew("sub", rows, b.reduce("mean", rows, 0, keepdim=True))))
+    assert [(r.kind, r.axes) for r in fused.regions] == [("row", (1,)), ("row", (0,))]
+
+
+def test_dropped_axis_does_not_line_up_with_a_column():
+    # sum(x, 1) has shape (8,), which broadcasts along the *columns* of x.
+    b = Builder()
+    x = b.input("x", 8, 8)
+    fused = fuse(b.graph(b.ew("mul", x, b.reduce("sum", x, 1))))
+    assert [r.kind for r in fused.regions] == ["reduction", "pointwise"]
+
+
+def test_epilogue_runs_on_the_product():
+    b = Builder()
+    x, w, bias = b.input("x", 4, 8), b.input("w", 8, 5), b.input("bias", 5)
+    g = b.graph(b.ew("tanh", b.ew("add", b.op("matmul", "matmul", x, w), bias)))
+    assert shape_of(fuse(g)) == [("matmul", ["matmul", "add", "tanh"])]
+    assert len(fuse(g, ("pointwise", "row")).regions) == 2
+
+
+def test_recompute_removes_a_stored_value_only_when_it_saves_bytes():
+    def graph(inputs):
+        # `mid` is read by a matmul's epilogue and by a reduction over rows.
+        b = Builder()
+        x = [b.input(f"x{i}", 16, 16) for i in range(inputs)]
+        mid = b.ew("exp", x[0])
+        for other in x[1:]:
+            mid = b.ew("add", mid, other)
+        product = b.op("matmul", "matmul", x[0], x[0])
+        return b.graph(b.ew("add", product, mid), b.reduce("sum", mid, 1))
+
+    def copies(fused):
+        return [op.output.name for r in fused.regions for op in r.ops if "again" in op.output.name]
+
+    assert copies(fuse(graph(1))) and not copies(fuse(graph(4)))
+    before = measure(fuse(graph(1), tuple(r for r in ALL_RULES if r != "recompute")))
+    assert measure(fuse(graph(1))).bytes_moved < before.bytes_moved
+
+
+def test_unknown_rule_is_an_error():
+    with pytest.raises(ValueError, match="magic"):
+        fuse(softmax_graph(2, 2), ("magic",))
 
 
 def test_views_and_constants_are_not_compute_regions():
@@ -142,6 +197,32 @@ def test_simplify_leaves_its_input_untouched():
     before = str(g)
     simplify(g)
     assert str(g) == before
+
+
+def test_simplify_shares_repeated_work():
+    b = Builder()
+    x = b.input("x", 4)
+    g = simplify(b.graph(b.ew("add", b.ew("exp", x), b.ew("exp", x))))
+    assert [op.name for op in g.ops] == ["exp", "add"]
+
+
+def test_simplify_restores_a_reduced_axis_and_drops_reductions_over_ones():
+    b = Builder()
+    x = b.input("x", 4, 8)
+    back = b.op("reshape", "reshape", b.reduce("sum", x, 1), shape=(4, 1))
+    (op,) = simplify(b.graph(back)).ops
+    assert op.kind == "reduction" and op.attrs["keepdim"]
+    b = Builder()
+    assert simplify(b.graph(b.reduce("max", b.input("y", 4, 1), 1, keepdim=True))).ops == []
+
+
+def test_simplify_moves_a_view_after_the_ops_that_read_it():
+    b = Builder()
+    x = b.input("x", 6, 4)
+    view = b.op("reshape", "reshape", b.ew("exp", x), shape=(2, 3, 4))
+    g = simplify(b.graph(b.ew("neg", b.ew("mul", view, Scalar(2.0)))))
+    assert [op.name for op in g.ops] == ["exp", "mul", "neg", "reshape"]
+    assert len(compute_regions(fuse(g))) == 1
 
 
 @pytest.mark.parametrize("shape", [(1,), (1, 1), (0, 4), (7, 1, 3)])
