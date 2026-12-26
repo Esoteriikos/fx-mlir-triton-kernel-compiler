@@ -8,7 +8,18 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 ## Status
 
-Level 1 of 4 in progress (started 2026-12-25). Level tracking lives here, not in the README.
+Level 1 of 4. Level tracking lives here, not in the README.
+
+- 2026-12-26: capture, fusion, verifier, MLIR emitter, Triton backend, CLI and
+  the thirty-model suite are in place. Every generated kernel compiles to PTX
+  with Triton 3.9 in CI, `mlir-opt` accepts every module, and the kernels'
+  index arithmetic matches eager on all thirty models.
+- Open for level 1: `fxmt run --all` on a CUDA machine, which writes
+  `results/parity.json`. No kernel has been launched on a device yet.
+- Level 2, done: launches and bytes before and after fusion, in
+  `results/fusion_plan.json`.
+- Level 2, open: `scripts/compare_inductor.py` on a CUDA machine, which writes
+  inductor's plan and the timings to `results/inductor_comparison.json`.
 
 ## The question
 
@@ -22,8 +33,11 @@ tolerance, and by how much.
 
 ## The baseline
 
-- Eager PyTorch: one kernel per op, every intermediate written to memory. This
-  is the correctness reference and the "no fusion" count.
+- One kernel per op over the captured graph, every intermediate written to
+  memory. This is the "no fusion" count.
+- Eager PyTorch: the correctness reference and a timing baseline. It is not the
+  same as one kernel per op, because softmax, layer norm and GELU are single
+  hand-written kernels in eager.
 - `torch.compile(backend="inductor")`: the production fusion compiler. Its
   scheduler decides fusion groups for the same graph. Its kernel count, its
   own estimate of bytes accessed, and its wall time are the measured
@@ -178,4 +192,16 @@ and launch no kernel where possible. Compiled kernels are cached per graph.
 - 2026-12-25: no value is computed twice at level 1. Recompute is a level 3
   rule with its own measurement.
 - 2026-12-25: Triton is the only execution backend. Eager PyTorch is the
-  oracle in tests and the "no fusion" baseline in measurements.
+  oracle in tests and a timing baseline in measurements.
+- 2026-12-26: half types are computed in 32-bit float inside a kernel and
+  rounded on store, because the maths functions Triton calls take 32-bit input.
+- 2026-12-26: double precision is an error in the Triton backend. Triton turns
+  Python float literals into 32-bit constants, which would silently lose
+  precision.
+- 2026-12-26: max and min propagate NaN, as eager does.
+- 2026-12-26: `tests/numpy_tl.py` executes generated kernels on NumPy to check
+  indices, masks and loops. It fails on any access outside a buffer and on any
+  output element not written exactly once. It is a test double and is not
+  importable from the package.
+- 2026-12-26: bytes moved counts distinct elements per buffer per kernel, which
+  is the definition inductor's scheduler uses.
